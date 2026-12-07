@@ -58,12 +58,67 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
-      - name: Select available iPhone and iPad simulators
+      - name: Select Xcode-compatible iPhone and iPad simulators
+        working-directory: clients/Mirador
+        shell: bash
         run: |
-          iphone="$(xcrun simctl list devices available | awk '/^[[:space:]]+iPhone/ { match($0, /[0-9A-F-]{36}/); print substr($0, RSTART, RLENGTH); exit }')"
-          ipad="$(xcrun simctl list devices available | awk '/^[[:space:]]+iPad/ { match($0, /[0-9A-F-]{36}/); print substr($0, RSTART, RLENGTH); exit }')"
-          test -n "$iphone"
-          test -n "$ipad"
+          set -euo pipefail
+
+          destinations() {
+            xcodebuild -project Mirador.xcodeproj -scheme "$1" -showdestinations 2>&1
+          }
+
+          eligible_ids() {
+            destinations "$1" | awk -v device="$2" '
+              /platform:iOS Simulator/ && index($0, "name:" device) {
+                if (match($0, /id:[[:space:]]*[0-9A-F-]{36}/)) {
+                  id = substr($0, RSTART, RLENGTH)
+                  sub(/^id:[[:space:]]*/, "", id)
+                  print id
+                }
+              }
+            '
+          }
+
+          has_id() {
+            printf '%s\n' "$1" | grep -Fqx -- "$2"
+          }
+
+          diagnostics() {
+            echo "::error::$1"
+            for scheme in Mirador MiradorInputTests MiradorUITests; do
+              echo "::group::$scheme compatible destinations"
+              destinations "$scheme" || true
+              echo "::endgroup::"
+            done
+            exit 1
+          }
+
+          mirador_ipads="$(eligible_ids Mirador iPad)"
+          input_ipads="$(eligible_ids MiradorInputTests iPad)"
+          ui_ipads="$(eligible_ids MiradorUITests iPad)"
+          ipad=""
+          for candidate in $mirador_ipads; do
+            if has_id "$input_ipads" "$candidate" && has_id "$ui_ipads" "$candidate"; then
+              ipad="$candidate"
+              break
+            fi
+          done
+
+          mirador_iphones="$(eligible_ids Mirador iPhone)"
+          ui_iphones="$(eligible_ids MiradorUITests iPhone)"
+          iphone=""
+          for candidate in $mirador_iphones; do
+            if has_id "$ui_iphones" "$candidate"; then
+              iphone="$candidate"
+              break
+            fi
+          done
+
+          uuid='^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'
+          [[ "$ipad" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
+          [[ "$iphone" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
+
           echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
           echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
       - name: Build unsigned simulator client
