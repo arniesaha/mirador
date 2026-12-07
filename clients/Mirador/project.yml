@@ -50,9 +50,21 @@ targets:
     platform: iOS
     sources:
       - path: Tests
+      - path: Sources/HostProfiles.swift
+      - path: Sources/SessionSwitchCoordinator.swift
       # Exercise the UIKit input view without opening a real remote-desktop connection.
       - path: Sources/InputCaptureView.swift
       - path: Sources/InputState.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: "YES"
+  MiradorUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+    dependencies:
+      - target: Mirador
     settings:
       base:
         GENERATE_INFOPLIST_FILE: "YES"

@@ -6,6 +6,7 @@ import AVFoundation
 /// the phone usable for typing and Mac shortcuts.
 struct RemoteScreenView: View {
     @ObservedObject var session: RemoteSession
+    let profileName: String
     let onDisconnect: () -> Void
     @StateObject private var input = InputState()
     @State private var controlsVisible = true
@@ -117,7 +118,7 @@ struct RemoteScreenView: View {
             Circle()
                 .fill(statusColor)
                 .frame(width: 9, height: 9)
-            Text(statusText)
+            Text("\(profileName) · \(statusText)")
                 .font(.caption.monospaced())
                 .foregroundStyle(.white)
             Spacer()

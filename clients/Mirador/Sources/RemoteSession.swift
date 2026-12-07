@@ -21,7 +21,7 @@ struct ServerConfig: Equatable {
 
 /// Orchestrates the video stream (and, in Stage 2, input) for one connection.
 @MainActor
-final class RemoteSession: ObservableObject {
+final class RemoteSession: ObservableObject, StoppableSession {
     enum State: Equatable {
         case connecting
         case connected
@@ -46,6 +46,9 @@ final class RemoteSession: ObservableObject {
     private var stopped = false
     private var reconnecting = false
     private var retryDelay: TimeInterval = 0.5
+    /// Every connection attempt gets an identity. Async callbacks from an earlier socket must not
+    /// change the state of a later connection (or revive a session that a profile switch stopped).
+    private var activeConnectionID: UUID?
 
     init(config: ServerConfig) {
         self.config = config
@@ -61,33 +64,46 @@ final class RemoteSession: ObservableObject {
     }
 
     private func connect() {
+        guard !stopped else { return }
         reconnecting = false
         guard let url = config.videoURL else {
             state = .failed("Invalid host/port")
             return
         }
+        let connectionID = UUID()
+        activeConnectionID = connectionID
         state = .connecting
-        let decoder = H264Decoder(onSample: { [weak self] sample in self?.enqueue(sample) })
-        decoder.onFormat = { [weak self] size in Task { @MainActor in self?.videoSize = size } }
+        let decoder = H264Decoder(onSample: { [weak self] sample in self?.enqueue(sample, connectionID: connectionID) })
+        decoder.onFormat = { [weak self] size in
+            Task { @MainActor in self?.updateVideoSize(size, connectionID: connectionID) }
+        }
         self.decoder = decoder
         let client = VideoClient(url: url, decoder: decoder)
-        client.onOpen = { [weak self] in Task { @MainActor in self?.handleOpen() } }
-        client.onClose = { [weak self] reason in Task { @MainActor in self?.handleDrop(reason) } }
-        client.onFrameAge = { [weak self] age in Task { @MainActor in self?.lastFrameAgeMs = age } }
+        client.onOpen = { [weak self] in Task { @MainActor in self?.handleOpen(connectionID: connectionID) } }
+        client.onClose = { [weak self] reason in
+            Task { @MainActor in self?.handleDrop(reason, connectionID: connectionID) }
+        }
+        client.onFrameAge = { [weak self] age in
+            Task { @MainActor in self?.updateFrameAge(age, connectionID: connectionID) }
+        }
         self.videoClient = client
         client.connect()
 
         if let inputURL = config.inputURL {
             let input = InputClient(url: inputURL)
-            input.onLatency = { [weak self] ms in Task { @MainActor in self?.lastInputLatencyMs = ms } }
+            input.onLatency = { [weak self] ms in
+                Task { @MainActor in self?.updateInputLatency(ms, connectionID: connectionID) }
+            }
             self.inputClient = input
             input.connect()
         }
-        startMetricsPolling()
+        startMetricsPolling(connectionID: connectionID)
     }
 
     func stop() {
         stopped = true
+        activeConnectionID = nil
+        reconnecting = false
         metricsTask?.cancel(); metricsTask = nil
         teardownClients()
     }
@@ -98,14 +114,30 @@ final class RemoteSession: ObservableObject {
         decoder = nil
     }
 
-    private func handleOpen() {
+    private func handleOpen(connectionID: UUID) {
+        guard activeConnectionID == connectionID, !stopped else { return }
         retryDelay = 0.5
         state = .connected
     }
 
+    private func updateVideoSize(_ size: CGSize, connectionID: UUID) {
+        guard activeConnectionID == connectionID, !stopped else { return }
+        videoSize = size
+    }
+
+    private func updateFrameAge(_ age: Double, connectionID: UUID) {
+        guard activeConnectionID == connectionID, !stopped else { return }
+        lastFrameAgeMs = age
+    }
+
+    private func updateInputLatency(_ milliseconds: Double, connectionID: UUID) {
+        guard activeConnectionID == connectionID, !stopped else { return }
+        lastInputLatencyMs = milliseconds
+    }
+
     /// On an unexpected drop, tear down and reconnect with capped backoff.
-    private func handleDrop(_ reason: String?) {
-        guard !stopped, !reconnecting else { return }
+    private func handleDrop(_ reason: String?, connectionID: UUID) {
+        guard activeConnectionID == connectionID, !stopped, !reconnecting else { return }
         reconnecting = true
         state = .failed(reason ?? "Disconnected")
         teardownClients()
@@ -113,11 +145,11 @@ final class RemoteSession: ObservableObject {
         retryDelay = min(retryDelay * 2, 5)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            if !self.stopped { self.connect() }
+            if self.activeConnectionID == connectionID, !self.stopped { self.connect() }
         }
     }
 
-    private func startMetricsPolling() {
+    private func startMetricsPolling(connectionID: UUID) {
         metricsTask?.cancel()
         guard let url = config.metricsURL else { return }
         metricsTask = Task { [weak self] in
@@ -126,6 +158,7 @@ final class RemoteSession: ObservableObject {
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     await MainActor.run {
                         guard let self else { return }
+                        guard self.activeConnectionID == connectionID, !self.stopped else { return }
                         self.captureFps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeFps = (obj["encodeFps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeKbitPerSec = ((obj["encodeBitrateBitsPerSec"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -158,8 +191,9 @@ final class RemoteSession: ObservableObject {
     }
 
     /// Called off the main thread by the decoder; hop to main to touch the layer.
-    nonisolated private func enqueue(_ sample: CMSampleBuffer) {
+    nonisolated private func enqueue(_ sample: CMSampleBuffer, connectionID: UUID) {
         Task { @MainActor in
+            guard self.activeConnectionID == connectionID, !self.stopped else { return }
             guard let layer = self.displayLayer else { return }
             let renderer = layer.sampleBufferRenderer
             if renderer.status == .failed { renderer.flush() }

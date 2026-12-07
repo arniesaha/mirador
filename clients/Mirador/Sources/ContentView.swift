@@ -1,42 +1,255 @@
 import SwiftUI
 
 struct ContentView: View {
-    @AppStorage("mirador.host") private var host = "192.168.1.149"
-    @AppStorage("mirador.port") private var port = "8787"
-    @AppStorage("mirador.token") private var token = ""
-    @State private var session: RemoteSession?
+    @StateObject private var profiles: ProfileStore
+    @StateObject private var sessions = SessionSwitchCoordinator<RemoteSession>()
+    @State private var activeProfileID: UUID?
+    @State private var editor: ProfileEditorRequest?
+    @State private var errorMessage: String?
+    @State private var attemptedAutoConnect = false
+
+    init(credentials: ProfileCredentialStoring? = nil) {
+        // UI tests use an in-memory credential backend, so unsigned simulator runs never create or
+        // inspect a real Keychain item. Normal launches always use the production Keychain store.
+        let store: ProfileCredentialStoring
+        if let credentials {
+            store = credentials
+        } else if ProcessInfo.processInfo.environment["MIRADOR_UI_TESTING"] == nil {
+            store = KeychainProfileCredentials()
+        } else {
+            store = EphemeralProfileCredentials()
+        }
+        _profiles = StateObject(wrappedValue: ProfileStore(credentials: store))
+    }
 
     var body: some View {
         Group {
-            if let session {
-                RemoteScreenView(session: session) {
-                    session.stop()
-                    self.session = nil
+            if let session = sessions.active {
+                RemoteScreenView(session: session, profileName: activeProfileName) {
+                    sessions.leaveActiveSession()
+                    activeProfileID = nil
                 }
             } else {
-                connectForm
+                hostPicker
             }
         }
         .onAppear(perform: maybeAutoConnect)
+        .sheet(item: $editor) { request in
+            ProfileEditor(profile: request.profile, token: request.token) { profile, token in
+                do {
+                    _ = try profiles.save(profile: profile, token: token)
+                    editor = nil
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+            }
+        }
+        .alert("Connection setup", isPresented: Binding(
+            get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
     }
 
-    /// Auto-connect when launched with MIRADOR_AUTOCONNECT in the environment (used for
-    /// automated/simulator runs and as a deep-link/automation hook). Falls back to stored fields.
+    private var activeProfileName: String {
+        profiles.profiles.first(where: { $0.id == activeProfileID })?.name ?? "Automation Mac"
+    }
+
+    private var hostPicker: some View {
+        NavigationStack {
+            List {
+                if let migrationError = profiles.migrationError {
+                    Section("Saved connection needs attention") {
+                        Text(migrationError)
+                            .font(.footnote)
+                            .foregroundStyle(.orange)
+                        Button("Try migration again", action: profiles.retryLegacyMigration)
+                        if let legacy = profiles.legacyRecovery {
+                            Button("Connect saved \(legacy.profile.name)") {
+                                connect(profile: legacy.profile, token: legacy.token, activeID: nil)
+                            }
+                        }
+                    }
+                }
+
+                if profiles.profiles.isEmpty {
+                    ContentUnavailableView(
+                        "No saved Macs",
+                        systemImage: "desktopcomputer",
+                        description: Text("Add a Mac to connect. Its token stays in Keychain on this device.")
+                    )
+                    .listRowBackground(Color.clear)
+                } else {
+                    Section("Saved Macs") {
+                        ForEach(profiles.profiles) { profile in
+                            Button {
+                                profiles.select(profile.id)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: profile.id == profiles.selectedID ? "checkmark.circle.fill" : "desktopcomputer")
+                                        .foregroundStyle(profile.id == profiles.selectedID ? Color.accentColor : .secondary)
+                                    VStack(alignment: .leading) {
+                                        Text(profile.name)
+                                        Text("\(profile.host):\(profile.port)")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                }
+                            }
+                            .accessibilityIdentifier("profile-\(profile.id.uuidString)")
+                            .contextMenu {
+                                Button("Edit", systemImage: "pencil") { edit(profile) }
+                                Button("Delete", systemImage: "trash", role: .destructive) { delete(profile) }
+                            }
+                        }
+                        .onDelete(perform: deleteProfiles)
+                    }
+
+                    if let profile = profiles.selectedProfile {
+                        Section {
+                            Button {
+                                connect(profile: profile)
+                            } label: {
+                                Label("Connect to \(profile.name)", systemImage: "play.display")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("connect-selected-mac")
+
+                            Button("Edit \(profile.name)", systemImage: "pencil") { edit(profile) }
+                        } footer: {
+                            Text("Only one Mac can be controlled at a time. Disconnect before choosing another.")
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Mirador")
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { editor = ProfileEditorRequest(profile: nil, token: "") } label: {
+                        Label("Add Mac", systemImage: "plus")
+                    }
+                    .accessibilityIdentifier("add-mac")
+                }
+            }
+        }
+    }
+
+    private func edit(_ profile: HostProfile) {
+        do {
+            editor = ProfileEditorRequest(profile: profile, token: try profiles.token(for: profile))
+        } catch {
+            errorMessage = "Could not read the token for \(profile.name). \(error.localizedDescription)"
+        }
+    }
+
+    private func deleteProfiles(at offsets: IndexSet) {
+        for offset in offsets { delete(profiles.profiles[offset]) }
+    }
+
+    private func delete(_ profile: HostProfile) {
+        if activeProfileID == profile.id {
+            sessions.leaveActiveSession()
+            activeProfileID = nil
+        }
+        do {
+            try profiles.delete(profile)
+        } catch {
+            errorMessage = "Could not delete \(profile.name). \(error.localizedDescription)"
+        }
+    }
+
+    private func connect(profile: HostProfile) {
+        do {
+            try connect(profile: profile, token: profiles.token(for: profile), activeID: profile.id)
+        } catch {
+            errorMessage = "Could not connect to \(profile.name). \(error.localizedDescription)"
+        }
+    }
+
+    private func connect(profile: HostProfile, token: String, activeID: UUID?) {
+        guard profile.isValid else {
+            errorMessage = "\(profile.name) has an invalid host or port. Edit this Mac and try again."
+            return
+        }
+        // activate() stops any prior session before the new one is made visible.
+        sessions.activate(RemoteSession(config: ServerConfig(host: profile.host, port: String(profile.port), token: token)))
+        activeProfileID = activeID
+    }
+
+    /// Automation overrides remain ephemeral: environment values are used for this launch only and
+    /// are never copied into a HostProfile or UserDefaults.
     private func maybeAutoConnect() {
-        let env = ProcessInfo.processInfo.environment
-        guard session == nil, env["MIRADOR_AUTOCONNECT"] != nil else { return }
-        let config = ServerConfig(
-            host: env["MIRADOR_HOST"] ?? host,
-            port: env["MIRADOR_PORT"] ?? port,
-            token: env["MIRADOR_TOKEN"] ?? token
-        )
-        session = RemoteSession(config: config)
+        guard !attemptedAutoConnect, sessions.active == nil else { return }
+        attemptedAutoConnect = true
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["MIRADOR_AUTOCONNECT"] != nil else { return }
+
+        let selected = profiles.selectedProfile
+        let fallbackToken: String
+        do { fallbackToken = try selected.map { try profiles.token(for: $0) } ?? "" }
+        catch {
+            errorMessage = "Could not read the saved token for automation. \(error.localizedDescription)"
+            return
+        }
+        let host = environment["MIRADOR_HOST"] ?? selected?.host ?? ""
+        let port = environment["MIRADOR_PORT"] ?? selected.map { String($0.port) } ?? ""
+        let token = environment["MIRADOR_TOKEN"] ?? fallbackToken
+        guard let portNumber = Int(port) else {
+            errorMessage = "Automation supplied an invalid port."
+            return
+        }
+        let automationProfile = HostProfile(name: "Automation Mac", host: host, port: portNumber)
+        connect(profile: automationProfile, token: token, activeID: nil)
+    }
+}
+
+private final class EphemeralProfileCredentials: ProfileCredentialStoring {
+    private var tokens: [UUID: String] = [:]
+
+    func token(for profileID: UUID) throws -> String? { tokens[profileID] }
+    func save(token: String, for profileID: UUID) throws { tokens[profileID] = token }
+    func removeToken(for profileID: UUID) throws { tokens.removeValue(forKey: profileID) }
+}
+
+private struct ProfileEditorRequest: Identifiable {
+    let id: UUID
+    let profile: HostProfile?
+    let token: String
+
+    init(profile: HostProfile?, token: String) {
+        id = profile?.id ?? UUID()
+        self.profile = profile
+        self.token = token
+    }
+}
+
+private struct ProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let existingProfile: HostProfile?
+    let save: (HostProfile, String) -> Void
+    @State private var name: String
+    @State private var host: String
+    @State private var port: String
+    @State private var token: String
+
+    init(profile: HostProfile?, token: String, save: @escaping (HostProfile, String) -> Void) {
+        existingProfile = profile
+        self.save = save
+        _name = State(initialValue: profile?.name ?? "")
+        _host = State(initialValue: profile?.host ?? "")
+        _port = State(initialValue: profile.map { String($0.port) } ?? "8787")
+        _token = State(initialValue: token)
     }
 
-    private var connectForm: some View {
+    var body: some View {
         NavigationStack {
             Form {
-                Section("Mac host") {
+                Section("Mac") {
+                    TextField("Name", text: $name)
                     TextField("Host or IP", text: $host)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -46,20 +259,28 @@ struct ContentView: View {
                     SecureField("Token", text: $token)
                 }
                 Section {
-                    Button {
-                        let config = ServerConfig(host: host.trimmingCharacters(in: .whitespaces),
-                                                  port: port.trimmingCharacters(in: .whitespaces),
-                                                  token: token.trimmingCharacters(in: .whitespaces))
-                        session = RemoteSession(config: config)
-                    } label: {
-                        Label("Connect", systemImage: "play.display")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(host.isEmpty || port.isEmpty)
+                    Text("The token is stored in Keychain, not in Mirador’s saved profile metadata.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Mirador")
+            .navigationTitle(existingProfile == nil ? "Add Mac" : "Edit Mac")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: dismiss.callAsFunction) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let portNumber = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+                        save(HostProfile(id: existingProfile?.id ?? UUID(),
+                                         name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         host: host.trimmingCharacters(in: .whitespacesAndNewlines),
+                                         port: portNumber),
+                             token.trimmingCharacters(in: .whitespacesAndNewlines))
+                    }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                              !(1...65_535).contains(Int(port) ?? 0))
+                }
+            }
         }
     }
 }

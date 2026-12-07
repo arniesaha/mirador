@@ -43,3 +43,36 @@ jobs:
             echo "checking $f"
             bash -n "$f"
           done
+
+  ios-client:
+    name: iOS client simulator tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select latest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: clients/Mirador
+        run: xcodegen generate
+      - name: Build unsigned simulator client
+        working-directory: clients/Mirador
+        run: >-
+          xcodebuild -project Mirador.xcodeproj -scheme Mirador -sdk iphonesimulator
+          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+      - name: Run focused input and profile tests
+        working-directory: clients/Mirador
+        run: >-
+          xcodebuild -project Mirador.xcodeproj -scheme MiradorInputTests
+          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
+      - name: Verify iPad saved-Macs picker
+        working-directory: clients/Mirador
+        run: >-
+          xcodebuild -project Mirador.xcodeproj -scheme MiradorUITests
+          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+          -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
