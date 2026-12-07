@@ -33,6 +33,47 @@ struct LegacyConnection {
     let token: String
 }
 
+struct AutomationConnection {
+    let profile: HostProfile
+    let token: String
+}
+
+enum AutomationConnectionResolver {
+    /// Environment values are launch-only. In particular, an explicit MIRADOR_TOKEN must not force
+    /// a Keychain read just to discover that the selected profile's credential is unavailable.
+    static func resolve(
+        environment: [String: String],
+        selectedProfile: HostProfile?,
+        selectedToken: () throws -> String
+    ) throws -> AutomationConnection? {
+        guard environment["MIRADOR_AUTOCONNECT"] != nil else { return nil }
+        let host = environment["MIRADOR_HOST"] ?? selectedProfile?.host ?? ""
+        let portText = environment["MIRADOR_PORT"] ?? selectedProfile.map { String($0.port) } ?? ""
+        guard let port = Int(portText) else { throw AutomationConnectionError.invalidPort }
+        let token: String
+        if let explicitToken = environment["MIRADOR_TOKEN"] {
+            token = explicitToken
+        } else {
+            token = try selectedToken()
+        }
+        let profile = HostProfile(name: "Automation Mac", host: host, port: port)
+        guard profile.isValid else { throw AutomationConnectionError.invalidConfiguration }
+        return AutomationConnection(profile: profile, token: token)
+    }
+}
+
+enum AutomationConnectionError: LocalizedError {
+    case invalidPort
+    case invalidConfiguration
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidPort: return "Automation supplied an invalid port."
+        case .invalidConfiguration: return "Automation supplied an invalid host or port."
+        }
+    }
+}
+
 /// Owns only non-secret profile metadata in UserDefaults. Tokens are requested from an injected
 /// credential store, which is Keychain-backed in the application and fake-backed in tests.
 @MainActor
@@ -49,6 +90,7 @@ final class ProfileStore: ObservableObject {
     private let legacyHostKey = "mirador.host"
     private let legacyPortKey = "mirador.port"
     private let legacyTokenKey = "mirador.token"
+    private let legacyMigrationIDKey = "mirador.legacy-migration-profile-id.v1"
 
     init(defaults: UserDefaults = .standard, credentials: ProfileCredentialStoring) {
         self.defaults = defaults
@@ -100,6 +142,14 @@ final class ProfileStore: ObservableObject {
         persistMetadata()
     }
 
+    /// Snapshot first so a multi-row UI delete cannot shift later indexes while deleting.
+    func delete(at offsets: IndexSet) throws {
+        let requested = offsets.compactMap { profiles.indices.contains($0) ? profiles[$0] : nil }
+        for profile in requested {
+            try delete(profile)
+        }
+    }
+
     /// Retry only the old singleton migration; the old values stay intact until this succeeds.
     func retryLegacyMigration() {
         migrationError = nil
@@ -125,9 +175,7 @@ final class ProfileStore: ObservableObject {
     }
 
     private func migrateLegacyIfNeeded() {
-        // Never overwrite an already-established profile collection.
-        guard profiles.isEmpty,
-              defaults.object(forKey: legacyHostKey) != nil || defaults.object(forKey: legacyPortKey) != nil ||
+        guard defaults.object(forKey: legacyHostKey) != nil || defaults.object(forKey: legacyPortKey) != nil ||
                 defaults.object(forKey: legacyTokenKey) != nil
         else { return }
 
@@ -138,33 +186,57 @@ final class ProfileStore: ObservableObject {
             migrationError = "Your previous Mac settings are unchanged. Add a Mac with its host and a port from 1 to 65535 to recover the connection."
             return
         }
-        let profile = HostProfile(name: "Studio", host: host, port: port)
+        let profile = HostProfile(id: legacyMigrationProfileID(), name: "Studio", host: host, port: port)
         guard profile.isValid else {
             migrationError = "Your previous Mac settings have an invalid port. Enter a port from 1 to 65535 to recover them."
             return
         }
         do {
+            // Save and read back the exact old token before retiring the old insecure copy. A retry
+            // after the user has added another Mac appends this stable-ID profile exactly once.
             try credentials.save(token: token, for: profile.id)
-            profiles = [profile]
-            select(profile.id)
-            persistMetadata()
-            // The secret is removed only after Keychain persistence and metadata persistence.
-            defaults.removeObject(forKey: legacyTokenKey)
-            defaults.removeObject(forKey: legacyHostKey)
-            defaults.removeObject(forKey: legacyPortKey)
+            guard try credentials.token(for: profile.id) == token else {
+                throw ProfileStoreError.credentialVerificationFailed
+            }
+            if !profiles.contains(where: { $0.id == profile.id }) {
+                profiles.append(profile)
+                if selectedID == nil { select(profile.id) }
+                persistMetadata()
+            }
+            removeLegacyValues()
+            legacyRecovery = nil
+            migrationError = nil
         } catch {
             legacyRecovery = LegacyConnection(profile: profile, token: token)
             migrationError = "Mirador could not secure your existing token. Your previous connection is unchanged; unlock Keychain and try again."
         }
     }
+
+    private func legacyMigrationProfileID() -> UUID {
+        if let raw = defaults.string(forKey: legacyMigrationIDKey), let id = UUID(uuidString: raw) {
+            return id
+        }
+        let id = UUID()
+        defaults.set(id.uuidString, forKey: legacyMigrationIDKey)
+        return id
+    }
+
+    private func removeLegacyValues() {
+        defaults.removeObject(forKey: legacyTokenKey)
+        defaults.removeObject(forKey: legacyHostKey)
+        defaults.removeObject(forKey: legacyPortKey)
+        defaults.removeObject(forKey: legacyMigrationIDKey)
+    }
 }
 
 enum ProfileStoreError: LocalizedError {
     case invalidProfile
+    case credentialVerificationFailed
 
     var errorDescription: String? {
         switch self {
         case .invalidProfile: return "Enter a Mac name, host, and a port from 1 to 65535."
+        case .credentialVerificationFailed: return "The saved token could not be verified in Keychain."
         }
     }
 }

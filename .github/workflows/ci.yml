@@ -58,21 +58,31 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
+      - name: Select available iPhone and iPad simulators
+        run: |
+          iphone="$(xcrun simctl list devices available | awk '/^[[:space:]]+iPhone/ { match($0, /[0-9A-F-]{36}/); print substr($0, RSTART, RLENGTH); exit }')"
+          ipad="$(xcrun simctl list devices available | awk '/^[[:space:]]+iPad/ { match($0, /[0-9A-F-]{36}/); print substr($0, RSTART, RLENGTH); exit }')"
+          test -n "$iphone"
+          test -n "$ipad"
+          echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
+          echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
       - name: Build unsigned simulator client
         working-directory: clients/Mirador
         run: >-
           xcodebuild -project Mirador.xcodeproj -scheme Mirador -sdk iphonesimulator
-          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+          -destination "platform=iOS Simulator,id=$IOS_IPAD_UDID"
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
       - name: Run focused input and profile tests
         working-directory: clients/Mirador
         run: >-
           xcodebuild -project Mirador.xcodeproj -scheme MiradorInputTests
-          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
+          -destination "platform=iOS Simulator,id=$IOS_IPAD_UDID"
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
-      - name: Verify iPad saved-Macs picker
+      - name: Verify iPhone and iPad saved-Macs journeys
         working-directory: clients/Mirador
-        run: >-
-          xcodebuild -project Mirador.xcodeproj -scheme MiradorUITests
-          -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)'
-          -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
+        run: |
+          for simulator in "$IOS_IPHONE_UDID" "$IOS_IPAD_UDID"; do
+            xcodebuild -project Mirador.xcodeproj -scheme MiradorUITests \
+              -destination "platform=iOS Simulator,id=$simulator" \
+              -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
+          done

@@ -1,22 +1,47 @@
 import XCTest
 
 final class SavedMacsUITests: XCTestCase {
-    func testSavedMacsPickerIsReadableOnIPad() {
-        let app = XCUIApplication()
-        app.launchEnvironment["MIRADOR_UI_TESTING"] = "1"
-        app.launch()
+    func testFixtureProfileJourneyPersistsMetadataAndKeepsOfflineNavigationLocal() {
+        let app = launchFixtureApp()
 
         XCTAssertTrue(app.staticTexts["No saved Macs"].waitForExistence(timeout: 5))
         addMac(named: "Studio", host: "studio.fixture", token: "fixture-studio", app: app)
-        addMac(named: "Work Mac", host: "work.fixture", token: "fixture-work", app: app)
+        // `.invalid` is reserved and cannot name a real fixture, host, or user machine.
+        addMac(named: "Work Mac", host: "offline.invalid", token: "fixture-work", app: app)
 
-        XCTAssertTrue(app.staticTexts["Studio"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Work Mac"].exists)
-        XCTAssertTrue(app.buttons["connect-selected-mac"].exists)
-        let attachment = XCTAttachment(screenshot: app.screenshot())
-        attachment.name = "saved-macs-picker-ipad"
-        attachment.lifetime = .keepAlways
-        add(attachment)
+        app.staticTexts["Studio"].tap()
+        XCTAssertTrue(app.buttons["Edit Studio"].waitForExistence(timeout: 5))
+        app.buttons["Edit Studio"].tap()
+        XCTAssertTrue(app.navigationBars["Edit Mac"].waitForExistence(timeout: 5))
+        appendText(in: app.textFields["Name"], text: " Updated")
+        app.buttons["Save"].tap()
+        XCTAssertTrue(app.staticTexts["Studio Updated"].waitForExistence(timeout: 5))
+
+        app.staticTexts["Work Mac"].tap()
+        XCTAssertTrue(app.buttons["connect-selected-mac"].waitForExistence(timeout: 5))
+        app.buttons["connect-selected-mac"].tap()
+        XCTAssertTrue(app.buttons["Disconnect"].waitForExistence(timeout: 5))
+        let failedStatus = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "failed:")).firstMatch
+        XCTAssertTrue(failedStatus.waitForExistence(timeout: 8), "Reserved fixture hostname must remain an offline navigation target.")
+        attachScreenshot(named: "offline-second-host", app: app)
+
+        app.buttons["Disconnect"].tap()
+        XCTAssertTrue(app.buttons["Delete Work Mac"].waitForExistence(timeout: 5))
+        app.buttons["Delete Work Mac"].tap()
+        XCTAssertFalse(app.staticTexts["Work Mac"].waitForExistence(timeout: 2))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Studio Updated"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Work Mac"].exists)
+        attachScreenshot(named: "profile-metadata-after-relaunch", app: app)
+    }
+
+    private func launchFixtureApp() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchEnvironment["MIRADOR_UI_TESTING"] = "1"
+        app.launch()
+        return app
     }
 
     private func addMac(named name: String, host: String, token: String, app: XCUIApplication) {
@@ -29,5 +54,17 @@ final class SavedMacsUITests: XCTestCase {
         app.secureTextFields["Token"].tap()
         app.secureTextFields["Token"].typeText(token)
         app.buttons["Save"].tap()
+    }
+
+    private func appendText(in field: XCUIElement, text: String) {
+        field.tap()
+        field.typeText(text)
+    }
+
+    private func attachScreenshot(named name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

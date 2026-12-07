@@ -48,7 +48,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
     private var retryDelay: TimeInterval = 0.5
     /// Every connection attempt gets an identity. Async callbacks from an earlier socket must not
     /// change the state of a later connection (or revive a session that a profile switch stopped).
-    private var activeConnectionID: UUID?
+    private var connectionEpoch = ConnectionEpoch()
 
     init(config: ServerConfig) {
         self.config = config
@@ -70,8 +70,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
             state = .failed("Invalid host/port")
             return
         }
-        let connectionID = UUID()
-        activeConnectionID = connectionID
+        let connectionID = connectionEpoch.begin()
         state = .connecting
         let decoder = H264Decoder(onSample: { [weak self] sample in self?.enqueue(sample, connectionID: connectionID) })
         decoder.onFormat = { [weak self] size in
@@ -102,7 +101,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
 
     func stop() {
         stopped = true
-        activeConnectionID = nil
+        connectionEpoch.invalidate()
         reconnecting = false
         metricsTask?.cancel(); metricsTask = nil
         teardownClients()
@@ -115,29 +114,29 @@ final class RemoteSession: ObservableObject, StoppableSession {
     }
 
     private func handleOpen(connectionID: UUID) {
-        guard activeConnectionID == connectionID, !stopped else { return }
+        guard connectionEpoch.permits(connectionID), !stopped else { return }
         retryDelay = 0.5
         state = .connected
     }
 
     private func updateVideoSize(_ size: CGSize, connectionID: UUID) {
-        guard activeConnectionID == connectionID, !stopped else { return }
+        guard connectionEpoch.permits(connectionID), !stopped else { return }
         videoSize = size
     }
 
     private func updateFrameAge(_ age: Double, connectionID: UUID) {
-        guard activeConnectionID == connectionID, !stopped else { return }
+        guard connectionEpoch.permits(connectionID), !stopped else { return }
         lastFrameAgeMs = age
     }
 
     private func updateInputLatency(_ milliseconds: Double, connectionID: UUID) {
-        guard activeConnectionID == connectionID, !stopped else { return }
+        guard connectionEpoch.permits(connectionID), !stopped else { return }
         lastInputLatencyMs = milliseconds
     }
 
     /// On an unexpected drop, tear down and reconnect with capped backoff.
     private func handleDrop(_ reason: String?, connectionID: UUID) {
-        guard activeConnectionID == connectionID, !stopped, !reconnecting else { return }
+        guard connectionEpoch.permits(connectionID), !stopped, !reconnecting else { return }
         reconnecting = true
         state = .failed(reason ?? "Disconnected")
         teardownClients()
@@ -145,7 +144,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
         retryDelay = min(retryDelay * 2, 5)
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-            if self.activeConnectionID == connectionID, !self.stopped { self.connect() }
+            if self.connectionEpoch.permits(connectionID), !self.stopped { self.connect() }
         }
     }
 
@@ -158,7 +157,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     await MainActor.run {
                         guard let self else { return }
-                        guard self.activeConnectionID == connectionID, !self.stopped else { return }
+                        guard self.connectionEpoch.permits(connectionID), !self.stopped else { return }
                         self.captureFps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeFps = (obj["encodeFps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeKbitPerSec = ((obj["encodeBitrateBitsPerSec"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -193,7 +192,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
     /// Called off the main thread by the decoder; hop to main to touch the layer.
     nonisolated private func enqueue(_ sample: CMSampleBuffer, connectionID: UUID) {
         Task { @MainActor in
-            guard self.activeConnectionID == connectionID, !self.stopped else { return }
+            guard self.connectionEpoch.permits(connectionID), !self.stopped else { return }
             guard let layer = self.displayLayer else { return }
             let renderer = layer.sampleBufferRenderer
             if renderer.status == .failed { renderer.flush() }

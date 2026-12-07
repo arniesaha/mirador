@@ -51,6 +51,7 @@ targets:
     sources:
       - path: Tests
       - path: Sources/HostProfiles.swift
+      - path: Sources/ConnectionEpoch.swift
       - path: Sources/SessionSwitchCoordinator.swift
       # Exercise the UIKit input view without opening a real remote-desktop connection.
       - path: Sources/InputCaptureView.swift

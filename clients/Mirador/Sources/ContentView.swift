@@ -120,6 +120,10 @@ struct ContentView: View {
                             .accessibilityIdentifier("connect-selected-mac")
 
                             Button("Edit \(profile.name)", systemImage: "pencil") { edit(profile) }
+                            Button("Delete \(profile.name)", systemImage: "trash", role: .destructive) {
+                                delete(profile)
+                            }
+                            .accessibilityIdentifier("delete-selected-mac")
                         } footer: {
                             Text("Only one Mac can be controlled at a time. Disconnect before choosing another.")
                         }
@@ -147,7 +151,11 @@ struct ContentView: View {
     }
 
     private func deleteProfiles(at offsets: IndexSet) {
-        for offset in offsets { delete(profiles.profiles[offset]) }
+        do {
+            try profiles.delete(at: offsets)
+        } catch {
+            errorMessage = "Could not delete the selected Macs. \(error.localizedDescription)"
+        }
     }
 
     private func delete(_ profile: HostProfile) {
@@ -186,24 +194,17 @@ struct ContentView: View {
         guard !attemptedAutoConnect, sessions.active == nil else { return }
         attemptedAutoConnect = true
         let environment = ProcessInfo.processInfo.environment
-        guard environment["MIRADOR_AUTOCONNECT"] != nil else { return }
-
         let selected = profiles.selectedProfile
-        let fallbackToken: String
-        do { fallbackToken = try selected.map { try profiles.token(for: $0) } ?? "" }
-        catch {
-            errorMessage = "Could not read the saved token for automation. \(error.localizedDescription)"
-            return
+        do {
+            guard let automation = try AutomationConnectionResolver.resolve(
+                environment: environment,
+                selectedProfile: selected,
+                selectedToken: { try selected.map { try profiles.token(for: $0) } ?? "" }
+            ) else { return }
+            connect(profile: automation.profile, token: automation.token, activeID: nil)
+        } catch {
+            errorMessage = error.localizedDescription
         }
-        let host = environment["MIRADOR_HOST"] ?? selected?.host ?? ""
-        let port = environment["MIRADOR_PORT"] ?? selected.map { String($0.port) } ?? ""
-        let token = environment["MIRADOR_TOKEN"] ?? fallbackToken
-        guard let portNumber = Int(port) else {
-            errorMessage = "Automation supplied an invalid port."
-            return
-        }
-        let automationProfile = HostProfile(name: "Automation Mac", host: host, port: portNumber)
-        connect(profile: automationProfile, token: token, activeID: nil)
     }
 }
 
