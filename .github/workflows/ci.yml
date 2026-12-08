@@ -13,7 +13,7 @@ concurrency:
 jobs:
   host:
     name: Host build & test (macOS)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -46,7 +46,7 @@ jobs:
 
   ios-client:
     name: iOS client simulator tests
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -184,12 +184,12 @@ jobs:
               -default-test-execution-time-allowance 120 \
               -maximum-test-execution-time-allowance 300 test; then
               continue
+            else
+              status=$?
+              echo "::error::Saved-Macs journey timed out or failed on $simulator (exit $status)."
+              xcrun simctl list devices "$simulator" || true
+              exit "$status"
             fi
-
-            status=$?
-            echo "::error::Saved-Macs journey timed out or failed on $simulator (exit $status)."
-            xcrun simctl list devices "$simulator" || true
-            exit "$status"
           done
       - name: Upload iOS journey evidence
         if: always()
