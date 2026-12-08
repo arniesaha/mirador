@@ -130,6 +130,32 @@ jobs:
 
           echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
           echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
+      - name: Boot and ready selected simulators
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v timeout
+
+          ready_simulator() {
+            local device_id="$1"
+            local device_name="$2"
+            echo "::group::Boot $device_name ($device_id)"
+            # Xcode 26.3 can otherwise stall before XCTest has launched. bootstatus both starts
+            # and waits for the selected runtime, while the bound turns a runner fault into an
+            # actionable failure rather than consuming GitHub's six-hour job limit.
+            if timeout --foreground --kill-after=30s 5m xcrun simctl bootstatus "$device_id" -b; then
+              xcrun simctl list devices "$device_id"
+            else
+              local status=$?
+              echo "::error::$device_name did not finish booting within five minutes (exit $status)."
+              xcrun simctl list devices || true
+              exit "$status"
+            fi
+            echo "::endgroup::"
+          }
+
+          ready_simulator "$IOS_IPHONE_UDID" "selected iPhone"
+          ready_simulator "$IOS_IPAD_UDID" "selected iPad"
       - name: Build unsigned simulator client
         working-directory: clients/Mirador
         run: >-
@@ -144,9 +170,31 @@ jobs:
           -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
       - name: Verify iPhone and iPad saved-Macs journeys
         working-directory: clients/Mirador
+        shell: bash
         run: |
+          set -euo pipefail
+          mkdir -p ci-results
           for simulator in "$IOS_IPHONE_UDID" "$IOS_IPAD_UDID"; do
-            xcodebuild -project Mirador.xcodeproj -scheme MiradorUITests \
+            result_bundle="ci-results/saved-macs-$simulator.xcresult"
+            if timeout --foreground --kill-after=30s 20m \
+              xcodebuild -project Mirador.xcodeproj -scheme MiradorUITests \
               -destination "platform=iOS Simulator,id=$simulator" \
-              -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
+              -derivedDataPath build -resultBundlePath "$result_bundle" CODE_SIGNING_ALLOWED=NO \
+              -test-timeouts-enabled YES \
+              -default-test-execution-time-allowance 120 \
+              -maximum-test-execution-time-allowance 300 test; then
+              continue
+            fi
+
+            status=$?
+            echo "::error::Saved-Macs journey timed out or failed on $simulator (exit $status)."
+            xcrun simctl list devices "$simulator" || true
+            exit "$status"
           done
+      - name: Upload iOS journey evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirador-ios-journey-xcresults
+          path: clients/Mirador/ci-results
+          if-no-files-found: warn
