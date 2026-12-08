@@ -92,20 +92,46 @@ jobs:
             xcodebuild -project Mirador.xcodeproj -scheme "$1" -showdestinations 2>&1
           }
 
-          eligible_ids() {
+          eligible_candidates() {
             destinations "$1" | awk -v device="$2" '
               /platform:iOS Simulator/ && index($0, "name:" device) {
-                if (match($0, /id:[[:space:]]*[0-9A-F-]{36}/)) {
-                  id = substr($0, RSTART, RLENGTH)
-                  sub(/^id:[[:space:]]*/, "", id)
-                  print id
+                id = $0
+                sub(/^.*id:[[:space:]]*/, "", id)
+                sub(/,.*/, "", id)
+                if (length(id) == 36 && id ~ /^[0-9A-F-]+$/) {
+                  os = $0
+                  sub(/^.*OS:[[:space:]]*/, "", os)
+                  sub(/,.*/, "", os)
+                  split(os, version, ".")
+                  if (version[1] ~ /^[0-9]+$/ && version[2] ~ /^[0-9]+$/) {
+                    patch = version[3] ~ /^[0-9]+$/ ? version[3] : 0
+                    printf "%03d%03d%03d %s %s\n", version[1], version[2], patch, id, os
+                  }
                 }
               }
-            '
+            ' | sort -r -n -k1,1
           }
 
-          has_id() {
-            printf '%s\n' "$1" | grep -Fqx -- "$2"
+          has_candidate_id() {
+            printf '%s\n' "$1" | awk '{print $2}' | grep -Fqx -- "$2"
+          }
+
+          shared_selection() {
+            local primary="$1"
+            shift
+            local rank candidate os other matched
+            while read -r rank candidate os; do
+              [[ -n "$candidate" ]] || continue
+              matched=1
+              for other in "$@"; do
+                has_candidate_id "$other" "$candidate" || matched=0
+              done
+              if [[ "$matched" -eq 1 ]]; then
+                printf '%s %s\n' "$candidate" "$os"
+                return 0
+              fi
+            done <<< "$primary"
+            return 1
           }
 
           diagnostics() {
@@ -118,30 +144,70 @@ jobs:
             exit 1
           }
 
-          mirador_ipads="$(eligible_ids Mirador iPad)"
-          input_ipads="$(eligible_ids MiradorInputTests iPad)"
-          ui_ipads="$(eligible_ids MiradorUITests iPad)"
-          ipad=""
-          for candidate in $mirador_ipads; do
-            if has_id "$input_ipads" "$candidate" && has_id "$ui_ipads" "$candidate"; then
-              ipad="$candidate"
-              break
-            fi
-          done
+          device_metadata() {
+            xcrun simctl list devices available --json | jq -r --arg id "$1" '
+              .devices | to_entries[] as $runtime | $runtime.value[] |
+              select(.udid == $id) |
+              [.deviceTypeIdentifier, $runtime.key] | @tsv
+            '
+          }
 
-          mirador_iphones="$(eligible_ids Mirador iPhone)"
-          ui_iphones="$(eligible_ids MiradorUITests iPhone)"
-          iphone=""
-          for candidate in $mirador_iphones; do
-            if has_id "$ui_iphones" "$candidate"; then
-              iphone="$candidate"
-              break
+          create_clean_device() {
+            local kind="$1"
+            local seed="$2"
+            local metadata device_type runtime clean status
+            metadata="$(device_metadata "$seed")"
+            IFS=$'\t' read -r device_type runtime <<< "$metadata"
+            [[ -n "$device_type" && -n "$runtime" && "$device_type" != "null" ]] || \
+              diagnostics "Could not resolve the selected $kind simulator's device type and runtime."
+            if clean="$(xcrun simctl create "$kind Mirador CI ${GITHUB_RUN_ID:-local}" "$device_type" "$runtime")"; then
+              :
+            else
+              status=$?
+              echo "::error::Could not create a clean $kind simulator from $runtime (exit $status)."
+              xcrun simctl list devices available --json || true
+              exit "$status"
             fi
-          done
+            printf '%s\n' "$clean"
+          }
+
+          mirador_ipads="$(eligible_candidates Mirador iPad)"
+          input_ipads="$(eligible_candidates MiradorInputTests iPad)"
+          ui_ipads="$(eligible_candidates MiradorUITests iPad)"
+          ipad_selection="$(shared_selection "$mirador_ipads" "$input_ipads" "$ui_ipads" || true)"
+          read -r ipad_seed ipad_os <<< "$ipad_selection"
+
+          mirador_iphones="$(eligible_candidates Mirador iPhone)"
+          ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
+          iphone_selection="$(shared_selection "$mirador_iphones" "$ui_iphones" || true)"
+          read -r iphone_seed iphone_os <<< "$iphone_selection"
 
           uuid='^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'
-          [[ "$ipad" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
-          [[ "$iphone" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
+          [[ "$ipad_seed" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
+          [[ "$iphone_seed" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
+
+          # The preinstalled iOS 26.0 device set can be mid-migration on Intel runners. Create
+          # clean devices from the highest-version compatible seeds instead of reusing that state.
+          ipad="$(create_clean_device iPad "$ipad_seed")"
+          iphone="$(create_clean_device iPhone "$iphone_seed")"
+          [[ "$ipad" =~ $uuid ]] || diagnostics "The clean iPad simulator did not return a UDID."
+          [[ "$iphone" =~ $uuid ]] || diagnostics "The clean iPhone simulator did not return a UDID."
+
+          fresh_mirador_ipads="$(eligible_candidates Mirador iPad)"
+          fresh_input_ipads="$(eligible_candidates MiradorInputTests iPad)"
+          fresh_ui_ipads="$(eligible_candidates MiradorUITests iPad)"
+          has_candidate_id "$fresh_mirador_ipads" "$ipad" && \
+            has_candidate_id "$fresh_input_ipads" "$ipad" && \
+            has_candidate_id "$fresh_ui_ipads" "$ipad" || \
+            diagnostics "The clean iPad simulator is not compatible with every tested scheme."
+
+          fresh_mirador_iphones="$(eligible_candidates Mirador iPhone)"
+          fresh_ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
+          has_candidate_id "$fresh_mirador_iphones" "$iphone" && \
+            has_candidate_id "$fresh_ui_iphones" "$iphone" || \
+            diagnostics "The clean iPhone simulator is not compatible with the app and UI-test schemes."
+
+          echo "Selected clean iPhone runtime iOS $iphone_os and clean iPad runtime iOS $ipad_os."
 
           echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
           echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
