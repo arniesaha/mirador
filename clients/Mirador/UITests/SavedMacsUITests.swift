@@ -20,12 +20,18 @@ final class SavedMacsUITests: XCTestCase {
         app.staticTexts["Work Mac"].tap()
         XCTAssertTrue(app.buttons["connect-selected-mac"].waitForExistence(timeout: 5))
         app.buttons["connect-selected-mac"].tap()
-        XCTAssertTrue(app.buttons["Disconnect"].waitForExistence(timeout: 5))
+        let disconnect = app.buttons["Disconnect"]
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
         let failedStatus = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "failed:")).firstMatch
         XCTAssertTrue(failedStatus.waitForExistence(timeout: 8), "Reserved fixture hostname must remain an offline navigation target.")
+
+        // Wait past the normal chrome auto-hide deadline. A failed session must leave a touchable
+        // path back to saved Macs rather than trapping the user on an offline remote screen.
+        RunLoop.current.run(until: Date().addingTimeInterval(3.5))
+        XCTAssertTrue(disconnect.isHittable, "Disconnect must remain reachable after an offline connection fails.")
         attachScreenshot(named: "offline-second-host", app: app)
 
-        app.buttons["Disconnect"].tap()
+        disconnect.tap()
         XCTAssertTrue(app.buttons["Delete Work Mac"].waitForExistence(timeout: 5))
         app.buttons["Delete Work Mac"].tap()
         XCTAssertFalse(app.staticTexts["Work Mac"].waitForExistence(timeout: 2))

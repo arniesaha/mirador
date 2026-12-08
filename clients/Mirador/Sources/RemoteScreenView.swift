@@ -75,6 +75,14 @@ struct RemoteScreenView: View {
             session.start()
             scheduleHide()
         }
+        .onChange(of: session.state) { _, state in
+            // A failed connection has no useful remote content to prioritize. Keep the exit control
+            // visible so an offline Mac cannot strand a touch user behind hidden chrome.
+            if case .failed = state {
+                hideTask?.cancel()
+                controlsVisible = true
+            }
+        }
         .onDisappear { hideTask?.cancel() }
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
@@ -109,7 +117,14 @@ struct RemoteScreenView: View {
         hideTask?.cancel()
         hideTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
-            if !Task.isCancelled { controlsVisible = false }
+            guard !Task.isCancelled else { return }
+            // The session may have failed while the timer was pending. A visible Disconnect button
+            // is the deliberate route back to the saved-Macs picker in that case.
+            if case .failed = session.state {
+                controlsVisible = true
+            } else {
+                controlsVisible = false
+            }
         }
     }
 
