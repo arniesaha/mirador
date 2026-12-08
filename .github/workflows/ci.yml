@@ -248,12 +248,23 @@ jobs:
                 xcrun simctl spawn "$device_id" launchctl print system > /dev/null
             }
 
+            bounded_device_diagnostics() {
+              local diagnostic_status
+              echo "::group::$device_name CoreSimulator diagnostics"
+              if timeout --foreground --kill-after=10s 30s \
+                xcrun simctl list devices "$device_id"; then
+                :
+              else
+                diagnostic_status=$?
+                echo "::warning::$device_name CoreSimulator diagnostics timed out or failed (exit $diagnostic_status); preserving the readiness failure."
+              fi
+              echo "::endgroup::"
+            }
+
             launchd_failure() {
               local failure_status="$1"
               echo "::error::$device_name reported booted but its simulated launchd is not responsive (exit $failure_status)."
-              set +e
-              xcrun simctl list devices
-              set -e
+              bounded_device_diagnostics
               exit "$failure_status"
             }
 
@@ -268,14 +279,14 @@ jobs:
               # terminal, so retry only that timeout with fresh bounded requests. Any other
               # launchd error remains a direct nonzero failure.
               if launchd_probe; then
-                xcrun simctl list devices "$device_id"
+                bounded_device_diagnostics
               else
                 status=$?
                 [[ "$status" -eq 124 ]] || launchd_failure "$status"
                 for attempt in 1 2 3; do
                   echo "::warning::$device_name launchd probe timed out after bootstatus; retry $attempt of 3."
                   if launchd_probe; then
-                    xcrun simctl list devices "$device_id"
+                    bounded_device_diagnostics
                     echo "::endgroup::"
                     return 0
                   else
@@ -288,9 +299,7 @@ jobs:
             else
               status=$?
               echo "::error::$device_name did not finish booting within five minutes (exit $status)."
-              set +e
-              xcrun simctl list devices
-              set -e
+              bounded_device_diagnostics
               exit "$status"
             fi
             echo "::endgroup::"
