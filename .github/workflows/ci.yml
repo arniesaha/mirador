@@ -65,7 +65,7 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
-      - name: Initialize selected Xcode and provision an Intel-compatible iOS 26.2 runtime
+      - name: Initialize selected Xcode and verify an Intel-compatible iOS 26.2 runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -76,13 +76,13 @@ jobs:
           else
             status=$?
             echo "::error::Selected Xcode first-launch initialization failed (exit $status)."
-            xcodebuild -version || true
-            xcrun simctl list runtimes || true
+            set +e
+            xcodebuild -version
+            xcrun simctl list runtimes
+            set -e
             exit "$status"
           fi
 
-          # Xcode 26's smaller runtime download omits Intel-host support by default. The
-          # macos-15-intel runner needs the universal iOS 26.2 runtime selected by Xcode 26.3.
           # Starting CoreSimulator first is the runner-images workaround for its initial
           # "Unable to connect to simulator" race.
           if xcrun simctl list > /dev/null; then
@@ -90,33 +90,58 @@ jobs:
           else
             status=$?
             echo "::error::CoreSimulator did not initialize for the selected Xcode (exit $status)."
-            xcrun simctl list runtimes || true
-            exit "$status"
-          fi
-          if timeout --foreground --kill-after=30s 20m \
-            xcodebuild -downloadPlatform iOS -buildVersion 26.2 -architectureVariant universal; then
-            :
-          else
-            status=$?
-            echo "::error::Could not provision the universal iOS 26.2 runtime for the Intel host (exit $status)."
-            xcodebuild -version || true
-            xcrun simctl list runtimes || true
-            xcrun simctl list runtimes --json || true
+            set +e
+            xcrun simctl list runtimes
+            set -e
             exit "$status"
           fi
 
-          runtime_architectures="$(xcrun simctl list runtimes --json | jq -r '
-            .runtimes[] |
-            select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-26-2") |
-            .supportedArchitectures[]?
-          ' | sort -u)"
-          printf 'iOS 26.2 runtime architectures:\n%s\n' "$runtime_architectures"
-          if grep -Fxq x86_64 <<< "$runtime_architectures"; then
-            :
+          runtime_diagnostics() {
+            set +e
+            xcrun simctl list runtimes
+            xcrun simctl list runtimes --json
+            set -e
+          }
+
+          has_intel_runtime() {
+            runtime_architectures="$(xcrun simctl list runtimes --json | jq -r '
+              .runtimes[] |
+              select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-26-2") |
+              .supportedArchitectures[]?
+            ' | sort -u)"
+            printf 'iOS 26.2 runtime architectures:\n%s\n' "$runtime_architectures"
+            grep -Fxq x86_64 <<< "$runtime_architectures"
+          }
+
+          # The macos-15-intel image already ships iOS 26.2 (universal). Xcode 26.3 returns
+          # exit 70 when asked to download that already-installed runtime, so verify its host
+          # architecture first and only use the bounded download as a missing-runtime fallback.
+          if has_intel_runtime; then
+            echo "Using the preinstalled universal iOS 26.2 runtime."
           else
-            echo "::error::The selected iOS 26.2 runtime lacks x86_64 support required by macos-15-intel."
-            xcrun simctl list runtimes --json || true
-            exit 1
+            if timeout --foreground --kill-after=30s 20m \
+              xcodebuild -downloadPlatform iOS -buildVersion 26.2 -architectureVariant universal; then
+              download_status=0
+            else
+              download_status=$?
+            fi
+
+            # A download error is acceptable only when a fresh runtime query proves that the
+            # requested universal runtime is usable on this Intel host.
+            if has_intel_runtime; then
+              echo "Verified the universal iOS 26.2 runtime after download command (exit $download_status)."
+            elif [[ "$download_status" -ne 0 ]]; then
+              echo "::error::Could not provision an Intel-compatible iOS 26.2 runtime (exit $download_status)."
+              set +e
+              xcodebuild -version
+              set -e
+              runtime_diagnostics
+              exit "$download_status"
+            else
+              echo "::error::The iOS 26.2 runtime lacks x86_64 support required by macos-15-intel."
+              runtime_diagnostics
+              exit 1
+            fi
           fi
           xcrun simctl list runtimes
       - name: Select Xcode-compatible iPhone and iPad simulators
