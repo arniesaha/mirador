@@ -53,19 +53,34 @@ jobs:
         uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen and GNU timeout
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install xcodegen coreutils
+          coreutils_bin="$(brew --prefix coreutils)/libexec/gnubin"
+          test -x "$coreutils_bin/timeout"
+          echo "$coreutils_bin" >> "$GITHUB_PATH"
+          "$coreutils_bin/timeout" --version
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
-      - name: Provision selected Xcode's iOS simulator runtime
+      - name: Initialize selected Xcode and inspect bundled iOS runtimes
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -version
-          # macos-15 ships Xcode 26.3 without bundled simulator runtimes. Ask this exact Xcode
-          # for its supported iOS runtime instead of selecting a runtime owned by another Xcode.
-          xcodebuild -downloadPlatform iOS
+          # The macos-15 Intel image already includes simulators supported by Xcode 26.3.
+          # Initialize this selected Xcode before asking its CoreSimulator service for them.
+          if xcodebuild -runFirstLaunch; then
+            :
+          else
+            status=$?
+            echo "::error::Selected Xcode first-launch initialization failed (exit $status)."
+            xcodebuild -version || true
+            xcrun simctl list runtimes || true
+            exit "$status"
+          fi
           xcrun simctl list runtimes
       - name: Select Xcode-compatible iPhone and iPad simulators
         working-directory: clients/Mirador
