@@ -65,13 +65,12 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
-      - name: Initialize selected Xcode and inspect bundled iOS runtimes
+      - name: Initialize selected Xcode and provision an Intel-compatible iOS 26.2 runtime
         shell: bash
         run: |
           set -euo pipefail
           xcodebuild -version
-          # The macos-15 Intel image already includes simulators supported by Xcode 26.3.
-          # Initialize this selected Xcode before asking its CoreSimulator service for them.
+          # Initialize this selected Xcode before asking its CoreSimulator service for runtimes.
           if xcodebuild -runFirstLaunch; then
             :
           else
@@ -80,6 +79,44 @@ jobs:
             xcodebuild -version || true
             xcrun simctl list runtimes || true
             exit "$status"
+          fi
+
+          # Xcode 26's smaller runtime download omits Intel-host support by default. The
+          # macos-15-intel runner needs the universal iOS 26.2 runtime selected by Xcode 26.3.
+          # Starting CoreSimulator first is the runner-images workaround for its initial
+          # "Unable to connect to simulator" race.
+          if xcrun simctl list > /dev/null; then
+            :
+          else
+            status=$?
+            echo "::error::CoreSimulator did not initialize for the selected Xcode (exit $status)."
+            xcrun simctl list runtimes || true
+            exit "$status"
+          fi
+          if timeout --foreground --kill-after=30s 20m \
+            xcodebuild -downloadPlatform iOS -buildVersion 26.2 -architectureVariant universal; then
+            :
+          else
+            status=$?
+            echo "::error::Could not provision the universal iOS 26.2 runtime for the Intel host (exit $status)."
+            xcodebuild -version || true
+            xcrun simctl list runtimes || true
+            xcrun simctl list runtimes --json || true
+            exit "$status"
+          fi
+
+          runtime_architectures="$(xcrun simctl list runtimes --json | jq -r '
+            .runtimes[] |
+            select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-26-2") |
+            .supportedArchitectures[]?
+          ' | sort -u)"
+          printf 'iOS 26.2 runtime architectures:\n%s\n' "$runtime_architectures"
+          if grep -Fxq x86_64 <<< "$runtime_architectures"; then
+            :
+          else
+            echo "::error::The selected iOS 26.2 runtime lacks x86_64 support required by macos-15-intel."
+            xcrun simctl list runtimes --json || true
+            exit 1
           fi
           xcrun simctl list runtimes
       - name: Select Xcode-compatible iPhone and iPad simulators
@@ -186,8 +223,8 @@ jobs:
           [[ "$ipad_seed" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
           [[ "$iphone_seed" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
 
-          # The preinstalled iOS 26.0 device set can be mid-migration on Intel runners. Create
-          # clean devices from the highest-version compatible seeds instead of reusing that state.
+          # Create devices from the verified universal runtime rather than reusing any
+          # preinstalled device state from the runner image.
           ipad="$(create_clean_device iPad "$ipad_seed")"
           iphone="$(create_clean_device iPhone "$iphone_seed")"
           [[ "$ipad" =~ $uuid ]] || diagnostics "The clean iPad simulator did not return a UDID."
@@ -225,7 +262,17 @@ jobs:
             # and waits for the selected runtime, while the bound turns a runner fault into an
             # actionable failure rather than consuming GitHub's six-hour job limit.
             if timeout --foreground --kill-after=30s 5m xcrun simctl bootstatus "$device_id" -b; then
-              xcrun simctl list devices "$device_id"
+              # Some CoreSimulator failures reach a terminal bootstatus without a nonzero
+              # exit. Verify launchd responds before treating that state as test-ready.
+              if timeout --foreground --kill-after=30s 1m \
+                xcrun simctl spawn "$device_id" launchctl print system > /dev/null; then
+                xcrun simctl list devices "$device_id"
+              else
+                local status=$?
+                echo "::error::$device_name reported booted but its simulated launchd is not responsive (exit $status)."
+                xcrun simctl list devices || true
+                exit "$status"
+              fi
             else
               local status=$?
               echo "::error::$device_name did not finish booting within five minutes (exit $status)."
