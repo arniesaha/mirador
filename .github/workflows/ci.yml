@@ -58,6 +58,15 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
+      - name: Provision selected Xcode's iOS simulator runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          # macos-15 ships Xcode 26.3 without bundled simulator runtimes. Ask this exact Xcode
+          # for its supported iOS runtime instead of selecting a runtime owned by another Xcode.
+          xcodebuild -downloadPlatform iOS
+          xcrun simctl list runtimes
       - name: Select Xcode-compatible iPhone and iPad simulators
         working-directory: clients/Mirador
         shell: bash
