@@ -144,11 +144,12 @@ jobs:
             fi
           fi
           xcrun simctl list runtimes
-      - name: Select Xcode-compatible iPhone and iPad simulators
+      - name: Select and ready Xcode-compatible simulators in order
         working-directory: clients/Mirador
         shell: bash
         run: |
           set -euo pipefail
+          command -v timeout
 
           destinations() {
             xcodebuild -project Mirador.xcodeproj -scheme "$1" -showdestinations 2>&1
@@ -200,7 +201,9 @@ jobs:
             echo "::error::$1"
             for scheme in Mirador MiradorInputTests MiradorUITests; do
               echo "::group::$scheme compatible destinations"
-              destinations "$scheme" || true
+              if destinations "$scheme"; then
+                :
+              fi
               echo "::endgroup::"
             done
             exit 1
@@ -227,57 +230,13 @@ jobs:
             else
               status=$?
               echo "::error::Could not create a clean $kind simulator from $runtime (exit $status)."
-              xcrun simctl list devices available --json || true
+              set +e
+              xcrun simctl list devices available --json
+              set -e
               exit "$status"
             fi
             printf '%s\n' "$clean"
           }
-
-          mirador_ipads="$(eligible_candidates Mirador iPad)"
-          input_ipads="$(eligible_candidates MiradorInputTests iPad)"
-          ui_ipads="$(eligible_candidates MiradorUITests iPad)"
-          ipad_selection="$(shared_selection "$mirador_ipads" "$input_ipads" "$ui_ipads" || true)"
-          read -r ipad_seed ipad_os <<< "$ipad_selection"
-
-          mirador_iphones="$(eligible_candidates Mirador iPhone)"
-          ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
-          iphone_selection="$(shared_selection "$mirador_iphones" "$ui_iphones" || true)"
-          read -r iphone_seed iphone_os <<< "$iphone_selection"
-
-          uuid='^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'
-          [[ "$ipad_seed" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
-          [[ "$iphone_seed" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
-
-          # Create devices from the verified universal runtime rather than reusing any
-          # preinstalled device state from the runner image.
-          ipad="$(create_clean_device iPad "$ipad_seed")"
-          iphone="$(create_clean_device iPhone "$iphone_seed")"
-          [[ "$ipad" =~ $uuid ]] || diagnostics "The clean iPad simulator did not return a UDID."
-          [[ "$iphone" =~ $uuid ]] || diagnostics "The clean iPhone simulator did not return a UDID."
-
-          fresh_mirador_ipads="$(eligible_candidates Mirador iPad)"
-          fresh_input_ipads="$(eligible_candidates MiradorInputTests iPad)"
-          fresh_ui_ipads="$(eligible_candidates MiradorUITests iPad)"
-          has_candidate_id "$fresh_mirador_ipads" "$ipad" && \
-            has_candidate_id "$fresh_input_ipads" "$ipad" && \
-            has_candidate_id "$fresh_ui_ipads" "$ipad" || \
-            diagnostics "The clean iPad simulator is not compatible with every tested scheme."
-
-          fresh_mirador_iphones="$(eligible_candidates Mirador iPhone)"
-          fresh_ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
-          has_candidate_id "$fresh_mirador_iphones" "$iphone" && \
-            has_candidate_id "$fresh_ui_iphones" "$iphone" || \
-            diagnostics "The clean iPhone simulator is not compatible with the app and UI-test schemes."
-
-          echo "Selected clean iPhone runtime iOS $iphone_os and clean iPad runtime iOS $ipad_os."
-
-          echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
-          echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
-      - name: Boot and ready selected simulators
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v timeout
 
           ready_simulator() {
             local device_id="$1"
@@ -295,20 +254,76 @@ jobs:
               else
                 local status=$?
                 echo "::error::$device_name reported booted but its simulated launchd is not responsive (exit $status)."
-                xcrun simctl list devices || true
+                set +e
+                xcrun simctl list devices
+                set -e
                 exit "$status"
               fi
             else
               local status=$?
               echo "::error::$device_name did not finish booting within five minutes (exit $status)."
-              xcrun simctl list devices || true
+              set +e
+              xcrun simctl list devices
+              set -e
               exit "$status"
             fi
             echo "::endgroup::"
           }
 
-          ready_simulator "$IOS_IPHONE_UDID" "selected iPhone"
-          ready_simulator "$IOS_IPAD_UDID" "selected iPad"
+          mirador_ipads="$(eligible_candidates Mirador iPad)"
+          input_ipads="$(eligible_candidates MiradorInputTests iPad)"
+          ui_ipads="$(eligible_candidates MiradorUITests iPad)"
+          if ipad_selection="$(shared_selection "$mirador_ipads" "$input_ipads" "$ui_ipads")"; then
+            :
+          else
+            ipad_selection=""
+          fi
+          read -r ipad_seed ipad_os <<< "$ipad_selection"
+
+          mirador_iphones="$(eligible_candidates Mirador iPhone)"
+          ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
+          if iphone_selection="$(shared_selection "$mirador_iphones" "$ui_iphones")"; then
+            :
+          else
+            iphone_selection=""
+          fi
+          read -r iphone_seed iphone_os <<< "$iphone_selection"
+
+          uuid='^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$'
+          [[ "$ipad_seed" =~ $uuid ]] || diagnostics "No iPad simulator is compatible with every tested scheme."
+          [[ "$iphone_seed" =~ $uuid ]] || diagnostics "No iPhone simulator is compatible with the app and UI-test schemes."
+
+          # Do not create the iPad until the fresh iPhone has completed CoreSimulator's first
+          # migration. The hosted Intel failure occurred after both fresh devices existed, so
+          # this avoids overlapping fresh-device startup while preserving explicit destinations.
+          iphone="$(create_clean_device iPhone "$iphone_seed")"
+          [[ "$iphone" =~ $uuid ]] || diagnostics "The clean iPhone simulator did not return a UDID."
+
+          fresh_mirador_iphones="$(eligible_candidates Mirador iPhone)"
+          fresh_ui_iphones="$(eligible_candidates MiradorUITests iPhone)"
+          has_candidate_id "$fresh_mirador_iphones" "$iphone" && \
+            has_candidate_id "$fresh_ui_iphones" "$iphone" || \
+            diagnostics "The clean iPhone simulator is not compatible with the app and UI-test schemes."
+
+          ready_simulator "$iphone" "selected iPhone"
+
+          ipad="$(create_clean_device iPad "$ipad_seed")"
+          [[ "$ipad" =~ $uuid ]] || diagnostics "The clean iPad simulator did not return a UDID."
+
+          fresh_mirador_ipads="$(eligible_candidates Mirador iPad)"
+          fresh_input_ipads="$(eligible_candidates MiradorInputTests iPad)"
+          fresh_ui_ipads="$(eligible_candidates MiradorUITests iPad)"
+          has_candidate_id "$fresh_mirador_ipads" "$ipad" && \
+            has_candidate_id "$fresh_input_ipads" "$ipad" && \
+            has_candidate_id "$fresh_ui_ipads" "$ipad" || \
+            diagnostics "The clean iPad simulator is not compatible with every tested scheme."
+
+          ready_simulator "$ipad" "selected iPad"
+
+          echo "Selected clean iPhone runtime iOS $iphone_os and clean iPad runtime iOS $ipad_os."
+
+          echo "IOS_IPHONE_UDID=$iphone" >> "$GITHUB_ENV"
+          echo "IOS_IPAD_UDID=$ipad" >> "$GITHUB_ENV"
       - name: Build unsigned simulator client
         working-directory: clients/Mirador
         run: >-
