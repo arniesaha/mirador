@@ -241,26 +241,52 @@ jobs:
           ready_simulator() {
             local device_id="$1"
             local device_name="$2"
+            local status attempt
+
+            launchd_probe() {
+              timeout --foreground --kill-after=30s 1m \
+                xcrun simctl spawn "$device_id" launchctl print system > /dev/null
+            }
+
+            launchd_failure() {
+              local failure_status="$1"
+              echo "::error::$device_name reported booted but its simulated launchd is not responsive (exit $failure_status)."
+              set +e
+              xcrun simctl list devices
+              set -e
+              exit "$failure_status"
+            }
+
             echo "::group::Boot $device_name ($device_id)"
             # Xcode 26.3 can otherwise stall before XCTest has launched. bootstatus both starts
             # and waits for the selected runtime, while the bound turns a runner fault into an
             # actionable failure rather than consuming GitHub's six-hour job limit.
             if timeout --foreground --kill-after=30s 5m xcrun simctl bootstatus "$device_id" -b; then
               # Some CoreSimulator failures reach a terminal bootstatus without a nonzero
-              # exit. Verify launchd responds before treating that state as test-ready.
-              if timeout --foreground --kill-after=30s 1m \
-                xcrun simctl spawn "$device_id" launchctl print system > /dev/null; then
+              # exit. Verify launchd responds before treating that state as test-ready. A timed
+              # out simctl request can be stale after Data Migration even though bootstatus is
+              # terminal, so retry only that timeout with fresh bounded requests. Any other
+              # launchd error remains a direct nonzero failure.
+              if launchd_probe; then
                 xcrun simctl list devices "$device_id"
               else
-                local status=$?
-                echo "::error::$device_name reported booted but its simulated launchd is not responsive (exit $status)."
-                set +e
-                xcrun simctl list devices
-                set -e
-                exit "$status"
+                status=$?
+                [[ "$status" -eq 124 ]] || launchd_failure "$status"
+                for attempt in 1 2 3; do
+                  echo "::warning::$device_name launchd probe timed out after bootstatus; retry $attempt of 3."
+                  if launchd_probe; then
+                    xcrun simctl list devices "$device_id"
+                    echo "::endgroup::"
+                    return 0
+                  else
+                    status=$?
+                  fi
+                  [[ "$status" -eq 124 ]] || launchd_failure "$status"
+                done
+                launchd_failure "$status"
               fi
             else
-              local status=$?
+              status=$?
               echo "::error::$device_name did not finish booting within five minutes (exit $status)."
               set +e
               xcrun simctl list devices
