@@ -52,10 +52,11 @@ iPhone / iPad ─▶  /ws/input  (keyboard · trackpad · touch, JSON)  ─▶  
 
 ### 1. Run the host (macOS 15+)
 
+See [Mac host setup](docs/mac-host-setup.md) for a new MacBook, prerequisites, permissions and troubleshooting.
+
 ```sh
 # stable code-signing identity so Screen Recording / Accessibility grants persist across rebuilds
 ./scripts/setup-signing-identity.sh
-./scripts/install-launchagent.sh build
 ./scripts/install-launchagent.sh install
 ```
 

@@ -19,13 +19,11 @@
 	<key>KeepAlive</key>
 	<false/>
 	<key>StandardOutPath</key>
-	<string>/Users/arnab/Library/Logs/mirador.out.log</string>
+	<string>__MIRADOR_LOG_DIR__/mirador.out.log</string>
 	<key>StandardErrorPath</key>
-	<string>/Users/arnab/Library/Logs/mirador.err.log</string>
+	<string>__MIRADOR_LOG_DIR__/mirador.err.log</string>
 	<key>EnvironmentVariables</key>
 	<dict>
-		<key>MIRADOR_DISPLAY_NAME</key>
-		<string>MiradorVirtual</string>
 		<key>MIRADOR_STREAM_WIDTH</key>
 		<string>1920</string>
 		<key>MIRADOR_STREAM_HEIGHT</key>

@@ -131,6 +131,7 @@ install_service() {
   MIRADOR_TEMPLATE_PLIST="$template_plist" \
   MIRADOR_OUTPUT_PLIST="$tmp_plist" \
   MIRADOR_BINARY_PATH="$binary_path" \
+  MIRADOR_ACCOUNT_HOME="$account_home" \
   MIRADOR_TOKEN="$mirador_token" \
   python3 - <<'PY'
 import os
@@ -144,7 +145,18 @@ if not isinstance(arguments, list) or not arguments:
     raise SystemExit("template plist is missing ProgramArguments")
 
 arguments[0] = os.environ["MIRADOR_BINARY_PATH"]
-plist.setdefault("EnvironmentVariables", {})["MIRADOR_TOKEN"] = os.environ["MIRADOR_TOKEN"]
+environment = plist.setdefault("EnvironmentVariables", {})
+environment["MIRADOR_TOKEN"] = os.environ["MIRADOR_TOKEN"]
+# A named virtual display is optional; ordinary laptops capture their default display.
+requested_display = os.environ.get("MIRADOR_DISPLAY_NAME", "").strip()
+if requested_display:
+    environment["MIRADOR_DISPLAY_NAME"] = requested_display
+else:
+    environment.pop("MIRADOR_DISPLAY_NAME", None)
+logs = os.path.join(os.environ["MIRADOR_ACCOUNT_HOME"], "Library", "Logs")
+os.makedirs(logs, exist_ok=True)
+plist["StandardOutPath"] = os.path.join(logs, "mirador.out.log")
+plist["StandardErrorPath"] = os.path.join(logs, "mirador.err.log")
 
 with open(os.environ["MIRADOR_OUTPUT_PLIST"], "wb") as destination:
     plistlib.dump(plist, destination)

@@ -17,7 +17,8 @@ cd clients/Mirador
 Version defaults come from `project.yml`: **0.1.0 (1)**, provisional until the owner
 checks App Store Connect's existing build inventory. Info.plist resolves those
 build settings; never edit a second hard-coded version there. Before distributing,
-set a new unused build number if needed.
+set a new unused build number. Build **0.1.0 (1)** has now been uploaded and enabled
+for internal testing; do not upload that build number again.
 
 Once the intended team, App ID, App Store Connect app record, Apple Distribution
 certificate/private key and matching provisioning profile are ready:
