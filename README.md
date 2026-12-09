@@ -93,6 +93,8 @@ hardware H.264 directly over `ws://` — no HTTPS needed.
 
 ## Development
 
+Coding agents: read [AGENTS.md](AGENTS.md), plus the client-specific guide when applicable.
+
 ```sh
 swift build && swift test     # host service + 80 tests
 ./scripts/measure.sh          # performance harness (capture / encode / latency)

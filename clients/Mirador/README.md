@@ -17,11 +17,14 @@ xcodegen generate               # writes Mirador.xcodeproj
 open Mirador.xcodeproj      # or build from CLI below
 ```
 
+Inspect eligible devices with `xcodebuild -project Mirador.xcodeproj -scheme Mirador -showdestinations`, then replace `<eligible-iPad-UDID>` below with a concrete compatible
+simulator UUID. See [AGENTS.md](AGENTS.md) and the CI workflow for readiness checks.
+
 Simulator build:
 
 ```sh
 xcodebuild -project Mirador.xcodeproj -scheme Mirador -sdk iphonesimulator \
-  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -destination 'platform=iOS Simulator,id=<eligible-iPad-UDID>' \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 ```
 
@@ -32,7 +35,7 @@ Input regression tests (run on an iPad simulator):
 
 ```sh
 xcodebuild -project Mirador.xcodeproj -scheme MiradorInputTests \
-  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' \
+  -destination 'platform=iOS Simulator,id=<eligible-iPad-UDID>' \
   -derivedDataPath build CODE_SIGNING_ALLOWED=NO test
 ```
 
@@ -45,8 +48,10 @@ On the touchscreen, tap to click and use one finger to drag.
 
 ## Connecting
 
-Enter the Mac's host (LAN IP `192.168.1.149`, or its Tailscale name), port `8787`, and the token
-from `~/.mirador-token` on the Mac. Fields persist between launches.
+Add a named Mac profile using that Mac's LAN IP or Tailscale address/name (without
+a URL scheme), port `8787`, and its own token from `~/.mirador-token`. Saved profile
+metadata persists in UserDefaults; its token is stored separately in Keychain.
+See [Mac host setup](../../docs/mac-host-setup.md) to prepare another Mac.
 
 Automation / simulator launch can auto-connect via environment variables:
 
