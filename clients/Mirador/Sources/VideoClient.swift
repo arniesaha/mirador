@@ -37,6 +37,11 @@ final class VideoClient: NSObject, URLSessionWebSocketDelegate {
         session?.invalidateAndCancel()
     }
 
+    func ping(completion: @escaping (Bool) -> Void) {
+        guard let task, !closed else { completion(false); return }
+        task.sendPing { error in completion(error == nil) }
+    }
+
     private func receive() {
         task?.receive { [weak self] result in
             guard let self, !self.closed else { return }

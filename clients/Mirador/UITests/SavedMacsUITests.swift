@@ -22,6 +22,7 @@ final class SavedMacsUITests: XCTestCase {
         app.buttons["connect-selected-mac"].tap()
         let disconnect = app.buttons["Disconnect"]
         XCTAssertTrue(disconnect.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["stream-connection-status"].waitForExistence(timeout: 5))
         let failedStatus = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "failed:")).firstMatch
         XCTAssertTrue(failedStatus.waitForExistence(timeout: 8), "Reserved fixture hostname must remain an offline navigation target.")
 
@@ -46,6 +47,7 @@ final class SavedMacsUITests: XCTestCase {
     private func launchFixtureApp() -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["MIRADOR_UI_TESTING"] = "1"
+        app.launchEnvironment["MIRADOR_UI_TEST_DEFAULTS_SUITE"] = "MiradorUITests.\(UUID().uuidString)"
         app.launch()
         return app
     }

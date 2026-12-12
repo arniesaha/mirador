@@ -37,6 +37,8 @@ jobs:
           node-version: "20"
       - name: Syntax-check viewer.js
         run: node --check web/assets/viewer.js
+      - name: Verify portable installer preferences
+        run: python3 scripts/test-install-plist.py
       - name: Syntax-check shell scripts
         run: |
           for f in scripts/*.sh; do

@@ -95,14 +95,15 @@ public final class H264Encoder: @unchecked Sendable {
     /// Submit a captured pixel buffer for encoding. Safe to call from the capture queue.
     public func encode(_ pixelBuffer: CVPixelBuffer) {
         #if canImport(VideoToolbox)
-        guard let session else { return }
-
+        // Serialize submission against invalidate(): a sample callback can still be
+        // draining when wake recovery retires the old compression session.
         lock.lock()
+        defer { lock.unlock() }
+        guard let session else { return }
         let force = forceKeyframe
         forceKeyframe = false
         let pts = CMTime(value: frameIndex, timescale: timescale)
         frameIndex += 1
-        lock.unlock()
 
         var frameProperties: CFDictionary?
         if force {

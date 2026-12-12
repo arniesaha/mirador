@@ -20,7 +20,8 @@ public enum HTTPResponses {
             encodeBitrateBitsPerSec: snapshot.encodeBitrateBitsPerSec.isFinite ? snapshot.encodeBitrateBitsPerSec : 0,
             encodeMillis: snapshot.encodeMillis.isFinite ? snapshot.encodeMillis : 0,
             keyframeIntervalFrames: snapshot.keyframeIntervalFrames.isFinite ? snapshot.keyframeIntervalFrames : 0,
-            videoStreams: snapshot.videoStreams
+            videoStreams: snapshot.videoStreams,
+            captureRunning: snapshot.captureRunning
         )
 
         let encoder = JSONEncoder()
@@ -39,6 +40,7 @@ public final class HTTPServer: @unchecked Sendable {
     private let frameQueue: MJPEGFrameQueue
     private let h264Queue: H264FrameQueue
     private let captureControl: CaptureControlling?
+    private let captureStatus: CaptureStatus?
     private let consumers: CaptureConsumers
     private let inputDispatcher: InputEventDispatching
     private let authToken: String
@@ -95,7 +97,7 @@ public final class HTTPServer: @unchecked Sendable {
     private var inputEventCount: UInt64 = 0
     private var inputDispatchMillisValue: Double = 0
 
-    public init(host: String, port: Int, frameQueue: MJPEGFrameQueue, h264Queue: H264FrameQueue = H264FrameQueue(capacity: 2), captureControl: CaptureControlling? = nil, consumers: CaptureConsumers = CaptureConsumers(), inputDispatcher: InputEventDispatching = CGEventInputDispatcher(), authToken: String = "", viewerAssets: ViewerAssets = .default, maxConnections: Int = 16, maxStreams: Int = 2, maxVideoStreams: Int = 2, maxInputSockets: Int = 4) throws {
+    public init(host: String, port: Int, frameQueue: MJPEGFrameQueue, h264Queue: H264FrameQueue = H264FrameQueue(capacity: 2), captureControl: CaptureControlling? = nil, captureStatus: CaptureStatus? = nil, consumers: CaptureConsumers = CaptureConsumers(), inputDispatcher: InputEventDispatching = CGEventInputDispatcher(), authToken: String = "", viewerAssets: ViewerAssets = .default, maxConnections: Int = 16, maxStreams: Int = 2, maxVideoStreams: Int = 2, maxInputSockets: Int = 4) throws {
         guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else {
             throw HTTPServerError.invalidPort(port)
         }
@@ -105,6 +107,7 @@ public final class HTTPServer: @unchecked Sendable {
         self.frameQueue = frameQueue
         self.h264Queue = h264Queue
         self.captureControl = captureControl
+        self.captureStatus = captureStatus
         self.consumers = consumers
         self.inputDispatcher = inputDispatcher
         self.authToken = authToken
@@ -259,7 +262,7 @@ public final class HTTPServer: @unchecked Sendable {
             }
             sendDataResponse(status: "200 OK", contentType: asset.contentType, body: asset.data, headOnly: method == "HEAD", on: connection)
         case "/metrics":
-            let snapshot = ProcessMetrics.snapshot(activeStreams: activeStreams, frameStore: frameQueue.snapshot(), videoStore: h264Queue.snapshot(), videoStreams: activeVideoStreams, inputSockets: activeInputSockets, inputEvents: totalInputEvents, inputDispatchMillis: lastInputDispatchMillis)
+            let snapshot = ProcessMetrics.snapshot(activeStreams: activeStreams, frameStore: frameQueue.snapshot(), videoStore: h264Queue.snapshot(), videoStreams: activeVideoStreams, inputSockets: activeInputSockets, inputEvents: totalInputEvents, inputDispatchMillis: lastInputDispatchMillis, captureRunning: captureStatus?.isRunning)
             sendResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: HTTPResponses.metricsJSON(snapshot), headOnly: method == "HEAD", on: connection)
         case "/stream.mjpg":
             if method == "HEAD" {

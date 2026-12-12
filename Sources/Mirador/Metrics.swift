@@ -20,6 +20,7 @@ public struct MetricsSnapshot: Sendable, Codable, Equatable {
     public let encodeMillis: Double
     public let keyframeIntervalFrames: Double
     public let videoStreams: Int
+    public let captureRunning: Bool?
 
     public init(
         rssBytes: UInt64,
@@ -38,7 +39,8 @@ public struct MetricsSnapshot: Sendable, Codable, Equatable {
         encodeBitrateBitsPerSec: Double = 0,
         encodeMillis: Double = 0,
         keyframeIntervalFrames: Double = 0,
-        videoStreams: Int = 0
+        videoStreams: Int = 0,
+        captureRunning: Bool? = nil
     ) {
         self.rssBytes = rssBytes
         self.activeStreams = activeStreams
@@ -57,6 +59,7 @@ public struct MetricsSnapshot: Sendable, Codable, Equatable {
         self.encodeMillis = encodeMillis
         self.keyframeIntervalFrames = keyframeIntervalFrames
         self.videoStreams = videoStreams
+        self.captureRunning = captureRunning
     }
 }
 
@@ -73,7 +76,7 @@ public enum ProcessMetrics {
         return UInt64(info.resident_size)
     }
 
-    public static func snapshot(activeStreams: Int, frameStore: MJPEGFrameStoreSnapshot, videoStore: H264FrameStoreSnapshot = H264FrameStoreSnapshot(), videoStreams: Int = 0, inputSockets: Int = 0, inputEvents: UInt64 = 0, inputDispatchMillis: Double = 0) -> MetricsSnapshot {
+    public static func snapshot(activeStreams: Int, frameStore: MJPEGFrameStoreSnapshot, videoStore: H264FrameStoreSnapshot = H264FrameStoreSnapshot(), videoStreams: Int = 0, inputSockets: Int = 0, inputEvents: UInt64 = 0, inputDispatchMillis: Double = 0, captureRunning: Bool? = nil) -> MetricsSnapshot {
         MetricsSnapshot(
             rssBytes: currentRSSBytes(),
             activeStreams: activeStreams,
@@ -91,7 +94,8 @@ public enum ProcessMetrics {
             encodeBitrateBitsPerSec: videoStore.encodeBitrateBitsPerSec,
             encodeMillis: videoStore.encodeMillis,
             keyframeIntervalFrames: videoStore.keyframeIntervalFrames,
-            videoStreams: videoStreams
+            videoStreams: videoStreams,
+            captureRunning: captureRunning
         )
     }
 

@@ -85,6 +85,7 @@ build_binary() {
   swift build -c release
   mkdir -p "$repo_root/bin"
   cp "$repo_root/.build/release/mirador" "$binary_path"
+  chmod 755 "$binary_path"
   sign_binary
 }
 
@@ -131,6 +132,8 @@ install_service() {
   MIRADOR_TEMPLATE_PLIST="$template_plist" \
   MIRADOR_OUTPUT_PLIST="$tmp_plist" \
   MIRADOR_BINARY_PATH="$binary_path" \
+  MIRADOR_ACCOUNT_HOME="$account_home" \
+  MIRADOR_EXISTING_PLIST="$installed_plist" \
   MIRADOR_TOKEN="$mirador_token" \
   python3 - <<'PY'
 import os
@@ -144,7 +147,27 @@ if not isinstance(arguments, list) or not arguments:
     raise SystemExit("template plist is missing ProgramArguments")
 
 arguments[0] = os.environ["MIRADOR_BINARY_PATH"]
-plist.setdefault("EnvironmentVariables", {})["MIRADOR_TOKEN"] = os.environ["MIRADOR_TOKEN"]
+environment = plist.setdefault("EnvironmentVariables", {})
+environment["MIRADOR_TOKEN"] = os.environ["MIRADOR_TOKEN"]
+existing_environment = {}
+existing_path = os.environ["MIRADOR_EXISTING_PLIST"]
+if os.path.exists(existing_path):
+    with open(existing_path, "rb") as existing:
+        existing_environment = plistlib.load(existing).get("EnvironmentVariables", {})
+
+# Preserve explicit host preferences across updates, but never inherit the template's
+# Studio-only display name on a fresh MacBook install. Empty display override = default.
+display_name = os.environ.get("MIRADOR_DISPLAY_NAME", existing_environment.get("MIRADOR_DISPLAY_NAME", ""))
+environment.pop("MIRADOR_DISPLAY_NAME", None)
+if display_name:
+    environment["MIRADOR_DISPLAY_NAME"] = display_name
+keep_available = os.environ.get("MIRADOR_KEEP_AVAILABLE_ON_AC", existing_environment.get("MIRADOR_KEEP_AVAILABLE_ON_AC", "0"))
+if keep_available not in ("0", "1"):
+    raise SystemExit("MIRADOR_KEEP_AVAILABLE_ON_AC must be 0 or 1")
+environment["MIRADOR_KEEP_AVAILABLE_ON_AC"] = keep_available
+log_directory = os.path.join(os.environ["MIRADOR_ACCOUNT_HOME"], "Library", "Logs")
+plist["StandardOutPath"] = os.path.join(log_directory, "mirador.out.log")
+plist["StandardErrorPath"] = os.path.join(log_directory, "mirador.err.log")
 
 with open(os.environ["MIRADOR_OUTPUT_PLIST"], "wb") as destination:
     plistlib.dump(plist, destination)

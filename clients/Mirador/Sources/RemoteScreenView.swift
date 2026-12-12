@@ -6,6 +6,7 @@ import AVFoundation
 /// the phone usable for typing and Mac shortcuts.
 struct RemoteScreenView: View {
     @ObservedObject var session: RemoteSession
+    @Environment(\.scenePhase) private var scenePhase
     let profileName: String
     let onDisconnect: () -> Void
     @StateObject private var input = InputState()
@@ -25,12 +26,29 @@ struct RemoteScreenView: View {
                 ZStack {
                     VideoSurface(session: session)
                     InputCaptureView(session: session, state: input, onRevealControls: revealControls)
-                    if isPhone { cursorOverlay(in: geo.size) }
+                    if isPhone && session.state == .connected { cursorOverlay(in: geo.size) }
                 }
             }
             .scaleEffect(isPhone ? input.zoom : 1, anchor: .center)
             .offset(isPhone ? input.offset : .zero)
             .ignoresSafeArea()
+
+            if session.state != .connected {
+                VStack(spacing: 12) {
+                    ProgressView().tint(.white)
+                    Text(connectionMessage)
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.white)
+                }
+                .padding(24)
+                .background(.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("stream-connection-status")
+            }
 
             statusBar
                 .padding(.horizontal, 12)
@@ -78,10 +96,15 @@ struct RemoteScreenView: View {
         .onChange(of: session.state) { _, state in
             // A failed connection has no useful remote content to prioritize. Keep the exit control
             // visible so an offline Mac cannot strand a touch user behind hidden chrome.
-            if case .failed = state {
+            if state != .connected {
                 hideTask?.cancel()
                 controlsVisible = true
+            } else {
+                scheduleHide()
             }
+        }
+        .onChange(of: scenePhase) { oldPhase, newPhase in
+            if oldPhase != .active, newPhase == .active { session.resumeAfterForeground() }
         }
         .onDisappear { hideTask?.cancel() }
         .statusBarHidden(true)
@@ -120,7 +143,7 @@ struct RemoteScreenView: View {
             guard !Task.isCancelled else { return }
             // The session may have failed while the timer was pending. A visible Disconnect button
             // is the deliberate route back to the saved-Macs picker in that case.
-            if case .failed = session.state {
+            if session.state != .connected {
                 controlsVisible = true
             } else {
                 controlsVisible = false
@@ -148,7 +171,7 @@ struct RemoteScreenView: View {
 
     private var statusColor: Color {
         switch session.state {
-        case .connecting: return .yellow
+        case .connecting, .waitingForVideo: return .yellow
         case .connected: return .green
         case .failed: return .red
         }
@@ -157,12 +180,24 @@ struct RemoteScreenView: View {
     private var statusText: String {
         switch session.state {
         case .connecting: return "connecting \(session.config.host)…"
+        case .waitingForVideo: return "waiting for video…"
         case .connected:
             let enc = Int(session.encodeFps.rounded())
             let kbit = Int(session.encodeKbitPerSec.rounded())
             let age = max(0, Int(session.lastFrameAgeMs.rounded()))   // clamp clock-skew negatives
             return "\(enc)fps \(kbit)kbit/s · age \(age)ms · in \(Int(session.lastInputLatencyMs))ms"
         case .failed(let reason): return "failed: \(reason)"
+        }
+    }
+
+    private var connectionMessage: String {
+        switch session.state {
+        case .connecting:
+            return "Connecting to \(profileName)…\nThe Mac must be awake and reachable."
+        case .waitingForVideo:
+            return "Connected. Waiting for video…\nThe display may be waking or unavailable."
+        case .failed(let reason): return reason
+        case .connected: return ""
         }
     }
 }

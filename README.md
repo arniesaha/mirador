@@ -92,6 +92,9 @@ hardware H.264 directly over `ws://` — no HTTPS needed.
 
 ## Development
 
+For automatic display recovery and optional plugged-in remote availability, see
+[Sleep and wake](docs/sleep-wake.md).
+
 ```sh
 swift build && swift test     # host service + 80 tests
 ./scripts/measure.sh          # performance harness (capture / encode / latency)

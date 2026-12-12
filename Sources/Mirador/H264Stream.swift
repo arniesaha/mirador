@@ -91,6 +91,14 @@ public final class H264FrameQueue: @unchecked Sendable {
         pruneRecent(now: date)
     }
 
+    /// Discards the retired capture session without resetting sequence numbers.
+    public func discardBufferedFrames() {
+        lock.lock()
+        defer { lock.unlock() }
+        latest = nil
+        recent.removeAll()
+    }
+
     public func latestFrame(after lastSequence: UInt64?) -> H264AccessUnit? {
         lock.lock()
         defer { lock.unlock() }
