@@ -48,7 +48,7 @@ jobs:
 
   ios-client:
     name: iOS client simulator tests
-    runs-on: macos-15-intel
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Select latest Xcode
@@ -76,7 +76,7 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
-      - name: Initialize selected Xcode and verify an Intel-compatible iOS 26.2 runtime
+      - name: Initialize selected Xcode and verify a host-compatible iOS 26.2 runtime
         shell: bash
         run: |
           set -euo pipefail
@@ -114,20 +114,22 @@ jobs:
             set -e
           }
 
-          has_intel_runtime() {
+          host_arch="$(uname -m)"
+
+          has_host_runtime() {
             runtime_architectures="$(xcrun simctl list runtimes --json | jq -r '
               .runtimes[] |
               select(.identifier == "com.apple.CoreSimulator.SimRuntime.iOS-26-2") |
               .supportedArchitectures[]?
             ' | sort -u)"
             printf 'iOS 26.2 runtime architectures:\n%s\n' "$runtime_architectures"
-            grep -Fxq x86_64 <<< "$runtime_architectures"
+            grep -Fxq "$host_arch" <<< "$runtime_architectures"
           }
 
-          # The macos-15-intel image already ships iOS 26.2 (universal). Xcode 26.3 returns
+          # The runner image may already ship iOS 26.2 (universal). Xcode 26.3 returns
           # exit 70 when asked to download that already-installed runtime, so verify its host
           # architecture first and only use the bounded download as a missing-runtime fallback.
-          if has_intel_runtime; then
+          if has_host_runtime; then
             echo "Using the preinstalled universal iOS 26.2 runtime."
           else
             if timeout --foreground --kill-after=30s 20m \
@@ -138,18 +140,18 @@ jobs:
             fi
 
             # A download error is acceptable only when a fresh runtime query proves that the
-            # requested universal runtime is usable on this Intel host.
-            if has_intel_runtime; then
+            # requested universal runtime is usable on this host.
+            if has_host_runtime; then
               echo "Verified the universal iOS 26.2 runtime after download command (exit $download_status)."
             elif [[ "$download_status" -ne 0 ]]; then
-              echo "::error::Could not provision an Intel-compatible iOS 26.2 runtime (exit $download_status)."
+              echo "::error::Could not provision a host-compatible iOS 26.2 runtime (exit $download_status)."
               set +e
               xcodebuild -version
               set -e
               runtime_diagnostics
               exit "$download_status"
             else
-              echo "::error::The iOS 26.2 runtime lacks x86_64 support required by macos-15-intel."
+              echo "::error::The iOS 26.2 runtime lacks $host_arch support required by this runner."
               runtime_diagnostics
               exit 1
             fi
