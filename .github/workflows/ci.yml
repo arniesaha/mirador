@@ -56,11 +56,20 @@ jobs:
         with:
           xcode-version: latest-stable
       - name: Install XcodeGen and GNU timeout
+        timeout-minutes: 5
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         shell: bash
         run: |
           set -euo pipefail
-          brew install xcodegen coreutils
           coreutils_bin="$(brew --prefix coreutils)/libexec/gnubin"
+          missing=()
+          command -v xcodegen >/dev/null || missing+=(xcodegen)
+          [[ -x "$coreutils_bin/timeout" ]] || missing+=(coreutils)
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            brew install "${missing[@]}"
+          fi
           test -x "$coreutils_bin/timeout"
           echo "$coreutils_bin" >> "$GITHUB_PATH"
           "$coreutils_bin/timeout" --version
