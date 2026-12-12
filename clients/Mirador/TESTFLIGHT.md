@@ -44,8 +44,10 @@ No team IDs, credentials, certificates or profiles belong in this repo.
 
 `Sources/PrivacyInfo.xcprivacy` declares UserDefaults reason **CA92.1**: the app
 reads/writes its own non-secret saved Mac metadata and selected profile
-(`HostProfiles.swift`). Credentials use Keychain. A source audit found no other
-required-reason APIs in the client. No tracking/analytics SDKs are included; screen
+(`HostProfiles.swift`). System Boot Time reason **35F9.1** covers the local
+`ProcessInfo.systemUptime` deadlines used for connection, capture and heartbeat
+timers (`RemoteSession.swift`); boot timestamps are not transmitted or persisted.
+Credentials use Keychain. No tracking/analytics SDKs are included; screen
 and input traffic goes directly between the user's device and selected Mac, not
 to a developer backend. Reaudit this declaration if telemetry, SDKs or APIs change.
 The manifest is bundled by the existing Sources resource discovery.
