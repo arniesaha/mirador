@@ -4,10 +4,33 @@ import Foundation
 
 @main
 struct MiradorMain {
-    static func main() async throws {
+    static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         guard !isSwiftPMTestRunnerInvocation(commandName: CommandLine.arguments.first, arguments: arguments) else { return }
 
+        // Workspace wake and power notifications require a real main CFRunLoop, not
+        // only the dispatch executor supplied by async @main. The inert source keeps
+        // the loop alive until the async server lifetime completes.
+        let mainLoop = CFRunLoopGetMain()
+        var context = CFRunLoopSourceContext(version: 0, info: nil, retain: nil, release: nil,
+            copyDescription: nil, equal: nil, hash: nil, schedule: nil, cancel: nil, perform: nil)
+        let keepAlive = CFRunLoopSourceCreate(nil, 0, &context)!
+        CFRunLoopAddSource(mainLoop, keepAlive, .defaultMode)
+        Task { @MainActor in
+            do {
+                try await run(arguments: arguments)
+                CFRunLoopStop(mainLoop)
+            } catch {
+                FileHandle.standardError.write(Data("mirador: \(error)\n".utf8))
+                Foundation.exit(1)
+            }
+        }
+        CFRunLoopRun()
+        CFRunLoopSourceInvalidate(keepAlive)
+    }
+
+    @MainActor
+    private static func run(arguments: [String]) async throws {
         let options = try parseArguments(arguments)
         let authToken = resolveAuthToken(environment: ProcessInfo.processInfo.environment)
 
@@ -22,8 +45,10 @@ struct MiradorMain {
         // disconnects, so the host runs no ScreenCaptureKit/VideoToolbox pipeline while idle.
         let captureCoordinator = CaptureCoordinator(service: captureService)
 
-        let server = try HTTPServer(host: options.host, port: options.port, frameQueue: frameQueue, h264Queue: h264Queue, captureControl: captureCoordinator, consumers: consumers, inputDispatcher: CGEventInputDispatcher(streamConfiguration: streamConfiguration), authToken: authToken)
+        let server = try HTTPServer(host: options.host, port: options.port, frameQueue: frameQueue, h264Queue: h264Queue, captureControl: captureCoordinator, captureStatus: captureService.status, consumers: consumers, inputDispatcher: CGEventInputDispatcher(streamConfiguration: streamConfiguration), authToken: authToken)
         server.start()
+        let availabilityPower = RemoteAvailabilityPower()
+        availabilityPower.start()
 
         let viewerHost = options.host == "0.0.0.0" ? "127.0.0.1" : options.host
         print("mirador 0.1.0-poc listening on http://\(viewerHost):\(options.port)/")
@@ -32,6 +57,7 @@ struct MiradorMain {
         let shutdownSignal = await SignalShutdownWaiter.waitForTerminationSignal()
         print("Received \(shutdownSignal.rawValue); shutting down.")
         server.stop()
+        availabilityPower.stop()
         await captureService.stop()
     }
 

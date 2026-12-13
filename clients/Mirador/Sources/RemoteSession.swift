@@ -24,6 +24,7 @@ struct ServerConfig: Equatable {
 final class RemoteSession: ObservableObject, StoppableSession {
     enum State: Equatable {
         case connecting
+        case waitingForVideo
         case connected
         case failed(String)
     }
@@ -43,6 +44,10 @@ final class RemoteSession: ObservableObject, StoppableSession {
     private var videoClient: VideoClient?
     private var inputClient: InputClient?
     private var metricsTask: Task<Void, Never>?
+    private var livenessTask: Task<Void, Never>?
+    private var reconnectTask: Task<Void, Never>?
+    private var liveness = StreamLiveness(now: 0)
+    private var socketOpened = false
     private var stopped = false
     private var reconnecting = false
     private var retryDelay: TimeInterval = 0.5
@@ -65,12 +70,20 @@ final class RemoteSession: ObservableObject, StoppableSession {
 
     private func connect() {
         guard !stopped else { return }
+        reconnectTask?.cancel(); reconnectTask = nil
+        metricsTask?.cancel(); metricsTask = nil
+        livenessTask?.cancel(); livenessTask = nil
+        teardownClients()
         reconnecting = false
         guard let url = config.videoURL else {
             state = .failed("Invalid host/port")
             return
         }
         let connectionID = connectionEpoch.begin()
+        liveness = StreamLiveness(now: ProcessInfo.processInfo.systemUptime)
+        socketOpened = false
+        captureFps = 0; encodeFps = 0; encodeKbitPerSec = 0
+        lastFrameAgeMs = 0; lastInputLatencyMs = 0
         state = .connecting
         let decoder = H264Decoder(onSample: { [weak self] sample in self?.enqueue(sample, connectionID: connectionID) })
         decoder.onFormat = { [weak self] size in
@@ -97,6 +110,7 @@ final class RemoteSession: ObservableObject, StoppableSession {
             input.connect()
         }
         startMetricsPolling(connectionID: connectionID)
+        startLivenessMonitoring(connectionID: connectionID)
     }
 
     func stop() {
@@ -104,6 +118,8 @@ final class RemoteSession: ObservableObject, StoppableSession {
         connectionEpoch.invalidate()
         reconnecting = false
         metricsTask?.cancel(); metricsTask = nil
+        livenessTask?.cancel(); livenessTask = nil
+        reconnectTask?.cancel(); reconnectTask = nil
         teardownClients()
     }
 
@@ -114,9 +130,16 @@ final class RemoteSession: ObservableObject, StoppableSession {
     }
 
     private func handleOpen(connectionID: UUID) {
-        guard connectionEpoch.permits(connectionID), !stopped else { return }
-        retryDelay = 0.5
-        state = .connected
+        guard connectionEpoch.permits(connectionID), !stopped, !reconnecting else { return }
+        socketOpened = true
+        if !liveness.hasVideo { state = .waitingForVideo }
+    }
+
+    /// iOS can suspend socket callbacks while backgrounded. Replace that attempt on return;
+    /// the connection epoch fences queued callbacks and delayed retries from the previous one.
+    func resumeAfterForeground() {
+        guard !stopped else { return }
+        connect()
     }
 
     private func updateVideoSize(_ size: CGSize, connectionID: UUID) {
@@ -139,12 +162,45 @@ final class RemoteSession: ObservableObject, StoppableSession {
         guard connectionEpoch.permits(connectionID), !stopped, !reconnecting else { return }
         reconnecting = true
         state = .failed(reason ?? "Disconnected")
+        metricsTask?.cancel(); metricsTask = nil
+        livenessTask?.cancel(); livenessTask = nil
         teardownClients()
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, 5)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        reconnectTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            catch { return }
+            guard let self else { return }
             if self.connectionEpoch.permits(connectionID), !self.stopped { self.connect() }
+        }
+    }
+
+    private func startLivenessMonitoring(connectionID: UUID) {
+        livenessTask = Task { @MainActor [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                catch { return }
+                guard let self, self.connectionEpoch.permits(connectionID), !self.stopped else { return }
+                let now = ProcessInfo.processInfo.systemUptime
+                if let reason = self.liveness.failure(now: now) {
+                    self.handleDrop(reason, connectionID: connectionID)
+                    return
+                }
+                // Pings test transport health without inventing a frame deadline for a static
+                // desktop. One outstanding ping at a time has a separate bounded deadline.
+                if self.socketOpened, tick % 5 == 0, self.liveness.beginPing(now: now) {
+                    self.videoClient?.ping { [weak self] succeeded in
+                        Task { @MainActor in
+                            guard let self, self.connectionEpoch.permits(connectionID), !self.stopped,
+                                  !self.reconnecting else { return }
+                            if succeeded { self.liveness.receivedPong() }
+                            else { self.handleDrop("Mac connection lost. Retrying…", connectionID: connectionID) }
+                        }
+                    }
+                }
+                tick += 1
+            }
         }
     }
 
@@ -153,11 +209,20 @@ final class RemoteSession: ObservableObject, StoppableSession {
         guard let url = config.metricsURL else { return }
         metricsTask = Task { [weak self] in
             while !Task.isCancelled {
+                let requestStartedAt = ProcessInfo.processInfo.systemUptime
                 if let (data, _) = try? await URLSession.shared.data(from: url),
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                     await MainActor.run {
                         guard let self else { return }
                         guard self.connectionEpoch.permits(connectionID), !self.stopped else { return }
+                        guard !self.reconnecting else { return }
+                        // Additive host status distinguishes an unavailable capture from a
+                        // perfectly healthy static desktop. Older hosts omit the field.
+                        if let captureRunning = obj["captureRunning"] as? Bool {
+                            let accepted = self.liveness.captureAvailabilityChanged(running: captureRunning,
+                                now: ProcessInfo.processInfo.systemUptime, requestStartedAt: requestStartedAt)
+                            if accepted && !captureRunning { self.state = .waitingForVideo }
+                        }
                         self.captureFps = (obj["fps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeFps = (obj["encodeFps"] as? NSNumber)?.doubleValue ?? 0
                         self.encodeKbitPerSec = ((obj["encodeBitrateBitsPerSec"] as? NSNumber)?.doubleValue ?? 0) / 1000
@@ -193,6 +258,10 @@ final class RemoteSession: ObservableObject, StoppableSession {
     nonisolated private func enqueue(_ sample: CMSampleBuffer, connectionID: UUID) {
         Task { @MainActor in
             guard self.connectionEpoch.permits(connectionID), !self.stopped else { return }
+            guard !self.reconnecting else { return }
+            self.liveness.receivedVideo(now: ProcessInfo.processInfo.systemUptime)
+            self.retryDelay = 0.5
+            self.state = .connected
             guard let layer = self.displayLayer else { return }
             let renderer = layer.sampleBufferRenderer
             if renderer.status == .failed { renderer.flush() }

@@ -55,3 +55,8 @@ SIMCTL_CHILD_MIRADOR_AUTOCONNECT=1 SIMCTL_CHILD_MIRADOR_HOST=127.0.0.1 \
 SIMCTL_CHILD_MIRADOR_PORT=8787 SIMCTL_CHILD_MIRADOR_TOKEN="$(cat ~/.mirador-token)" \
 xcrun simctl launch booted com.mirador.client
 ```
+
+## Internal TestFlight
+
+See [TESTFLIGHT.md](TESTFLIGHT.md) for local Release archives, signing prerequisites,
+internal-only export and the separate Apple upload step.

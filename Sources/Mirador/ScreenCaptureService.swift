@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+import AppKit
 #if canImport(CoreImage)
 import CoreImage
 #endif
@@ -30,6 +31,15 @@ public final class CaptureConsumers: @unchecked Sendable {
     public func setH264(_ count: Int) { lock.lock(); h264 = max(0, count); lock.unlock() }
 }
 
+/// Synchronous, thread-safe capture health for HTTP metrics; no actor/socket crossing.
+public final class CaptureStatus: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = false
+    public init() {}
+    public var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
+    func setRunning(_ value: Bool) { lock.lock(); running = value; lock.unlock() }
+}
+
 public actor ScreenCaptureService {
     /// Capture/encode frame rate. The H.264 path targets ~30 fps for near-native feel;
     /// the MJPEG fallback rides the same capture clock.
@@ -39,13 +49,27 @@ public actor ScreenCaptureService {
     private let h264Queue: H264FrameQueue
     private let consumers: CaptureConsumers
     private let streamConfiguration: StreamConfiguration
-    private var running = false
+    public nonisolated let status = CaptureStatus()
+    private var running = false { didSet { status.setRunning(running) } }
     private var stream: AnyObject?
     private var streamOutput: AnyObject?
     private var h264Encoder: H264Encoder?
     private var frameStats = CaptureFrameStats()
     /// IOPMAssertionID (UInt32) held while capturing to keep the display awake; 0 = none.
     private var displaySleepAssertion: UInt32 = 0
+    private var systemSleepAssertion: UInt32 = 0
+    private var wakeAssertion: UInt32 = 0
+    private var wakeObservers: [NSObjectProtocol] = []
+    private var recoveryController: CaptureRecoveryController?
+
+    private func recovery() -> CaptureRecoveryController {
+        if let recoveryController { return recoveryController }
+        let controller = CaptureRecoveryController(
+            begin: { [weak self] in try await self?.startAttempt() },
+            end: { [weak self] in await self?.stopAttempt() })
+        recoveryController = controller
+        return controller
+    }
 
     public init(frameQueue: MJPEGFrameQueue, h264Queue: H264FrameQueue = H264FrameQueue(capacity: 2), consumers: CaptureConsumers = CaptureConsumers(), streamConfiguration: StreamConfiguration = .configured()) {
         self.frameQueue = frameQueue
@@ -79,7 +103,13 @@ public actor ScreenCaptureService {
     public var capturedFrameStats: CaptureFrameStats { frameStats }
 
     public func start() async throws {
+        installWakeObservers()
+        try await recovery().start()
+    }
+
+    private func startAttempt() async throws {
         guard !running else { return }
+        try Task.checkCancellation()
 
         #if canImport(ScreenCaptureKit)
         do {
@@ -87,7 +117,10 @@ public actor ScreenCaptureService {
                 throw ScreenCaptureServiceError.screenRecordingPermissionDenied
             }
 
+            // Wake BEFORE asking WindowServer for displays or starting SCStream.
+            beginPreventDisplaySleep()
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            try Task.checkCancellation()
             guard let display = DisplaySelection.selectDisplay(from: content.displays) else {
                 if let requestedName = DisplaySelection.configuredDisplayName() {
                     log("No ScreenCaptureKit display matched MIRADOR_DISPLAY_NAME=\(requestedName)")
@@ -122,8 +155,15 @@ public actor ScreenCaptureService {
             let filter = SCContentFilter(display: display, excludingWindows: [])
             let output = ScreenCaptureStreamOutput(owner: self, h264Encoder: encoder, consumers: consumers, streamConfiguration: streamConfiguration, captureSize: captureSize)
             let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
-            try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: ScreenCaptureStreamOutput.sampleQueue)
-            try await stream.startCapture()
+            do {
+                try stream.addStreamOutput(output, type: .screen, sampleHandlerQueue: ScreenCaptureStreamOutput.sampleQueue)
+                try await stream.startCapture()
+                try Task.checkCancellation()
+            } catch {
+                try? await stream.stopCapture()
+                encoder?.invalidate()
+                throw error
+            }
 
             self.stream = stream
             self.streamOutput = output
@@ -132,12 +172,12 @@ public actor ScreenCaptureService {
             self.running = true
             // Keep the display rendering while a viewer is connected — otherwise the display
             // idle-sleeps and ScreenCaptureKit captures a black frame (the cursor still moves).
-            beginPreventDisplaySleep()
             let displayName = DisplaySelection.displayName(for: display.displayID) ?? "unknown"
             log("ScreenCaptureKit capture started for displayID=\(display.displayID) displayName=\(displayName) captureSize=\(configuration.width)x\(configuration.height) outputSize=\(Int(outputSize.width))x\(Int(outputSize.height)) policy=\(streamConfiguration.scalingPolicy.rawValue) displaySize=\(display.width)x\(display.height) at ~\(Self.captureFps) fps (h264=\(encoder != nil))")
         } catch {
             self.running = false
-            log("ScreenCaptureKit capture failed: \(error). Grant Screen Recording permission to the built mirador executable in System Settings > Privacy & Security > Screen & System Audio Recording, then restart mirador.")
+            endPreventDisplaySleep()
+            log("ScreenCaptureKit capture attempt failed: \(error)")
             throw error
         }
         #else
@@ -146,13 +186,25 @@ public actor ScreenCaptureService {
     }
 
     public func stop() async {
-        guard running || stream != nil else {
-            running = false
-            return
-        }
+        removeWakeObservers()
+        await recovery().stop()
+    }
 
+    private func stopAttempt() async {
+
+        // Detach before awaiting stop; callbacks from this retired stream must not
+        // restart capture or race a replacement stream.
+        let previousStream = stream
+        stream = nil
+        streamOutput = nil
+        running = false
+        h264Encoder?.invalidate()
+        h264Encoder = nil
+        h264Queue.discardBufferedFrames()
+        frameQueue.discardBufferedFrames()
+        endPreventDisplaySleep()
         #if canImport(ScreenCaptureKit)
-        if let stream = stream as? SCStream {
+        if let stream = previousStream as? SCStream {
             do {
                 try await stream.stopCapture()
             } catch {
@@ -160,13 +212,6 @@ public actor ScreenCaptureService {
             }
         }
         #endif
-        h264Encoder?.invalidate()
-        h264Encoder = nil
-        stream = nil
-        streamOutput = nil
-        running = false
-        // Release the wake assertion so the Mac can sleep normally once no viewer is connected.
-        endPreventDisplaySleep()
     }
 
     /// Holds an IOKit assertion that prevents the display from idle-sleeping while streaming, so
@@ -176,8 +221,15 @@ public actor ScreenCaptureService {
         // Wake the display if it was already asleep when the viewer connected. The hold
         // assertion below only keeps an awake display awake — it won't wake a sleeping one,
         // so without this a viewer connecting after idle-sleep sees a black screen.
-        var wakeID: IOPMAssertionID = 0
-        IOPMAssertionDeclareUserActivity("Mirador viewer connected" as CFString, kIOPMUserActiveLocal, &wakeID)
+        if wakeAssertion != 0 { IOPMAssertionRelease(wakeAssertion); wakeAssertion = 0 }
+        IOPMAssertionDeclareUserActivity("Mirador viewer connected" as CFString, kIOPMUserActiveLocal, &wakeAssertion)
+        if systemSleepAssertion == 0 {
+            let result = IOPMAssertionCreateWithName(
+                kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
+                IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                "Mirador has an active viewer" as CFString, &systemSleepAssertion)
+            if result != kIOReturnSuccess { systemSleepAssertion = 0 }
+        }
         Self.nudgeCursorToWakeDisplay()
 
         guard displaySleepAssertion == 0 else { return }
@@ -210,11 +262,37 @@ public actor ScreenCaptureService {
 
     private func endPreventDisplaySleep() {
         #if canImport(IOKit)
-        if displaySleepAssertion != 0 {
-            IOPMAssertionRelease(displaySleepAssertion)
-            displaySleepAssertion = 0
+        for assertion in [displaySleepAssertion, systemSleepAssertion, wakeAssertion] where assertion != 0 {
+            IOPMAssertionRelease(assertion)
         }
+        displaySleepAssertion = 0
+        systemSleepAssertion = 0
+        wakeAssertion = 0
         #endif
+    }
+
+    private func installWakeObservers() {
+        guard wakeObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
+            wakeObservers.append(center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                Task { await self?.recoverCapture() }
+            })
+        }
+    }
+
+    private func removeWakeObservers() {
+        for observer in wakeObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        wakeObservers.removeAll()
+    }
+
+    private func recoverCapture() async {
+        await recovery().recover()
+    }
+
+    fileprivate func captureStopped(_ stoppedStream: ObjectIdentifier) async {
+        guard let stream, ObjectIdentifier(stream) == stoppedStream else { return }
+        await recoverCapture()
     }
 
     /// Asks the H.264 encoder to emit an IDR on its next frame (e.g. when a new viewer
@@ -228,8 +306,8 @@ public actor ScreenCaptureService {
         frameStats = frameStats.recorded(byteCount: bytes.count)
     }
 
-    fileprivate func receiveCapturedJPEG(_ jpeg: Data?) async {
-        guard running else { return }
+    fileprivate func receiveCapturedJPEG(_ jpeg: Data?, from sourceStream: ObjectIdentifier) async {
+        guard running, let stream, ObjectIdentifier(stream) == sourceStream else { return }
         guard let jpeg else {
             frameStats = frameStats.dropped()
             frameQueue.recordIncompleteFrame()
@@ -382,14 +460,17 @@ private final class ScreenCaptureStreamOutput: NSObject, SCStreamOutput, SCStrea
         }
         if consumers.wantsMJPEG {
             let jpeg = renderedPixelBuffer.flatMap { ScreenCaptureJPEGEncoder.shared.jpegData(from: $0, quality: 0.62) }
+            let sourceStream = ObjectIdentifier(stream)
             Task { [owner] in
-                await owner.receiveCapturedJPEG(jpeg)
+                await owner.receiveCapturedJPEG(jpeg, from: sourceStream)
             }
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         FileHandle.standardError.write(Data("mirador: ScreenCaptureKit stream stopped: \(error)\n".utf8))
+        let sourceStream = ObjectIdentifier(stream)
+        Task { [owner] in await owner.captureStopped(sourceStream) }
     }
 }
 #endif

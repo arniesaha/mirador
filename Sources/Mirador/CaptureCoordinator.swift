@@ -18,6 +18,7 @@ public actor CaptureCoordinator: CaptureControlling {
     private let service: ScreenCaptureService
     private var refCount = 0
     private var reconciling = false
+    private var demandRevision = 0
 
     public init(service: ScreenCaptureService) {
         self.service = service
@@ -37,6 +38,10 @@ public actor CaptureCoordinator: CaptureControlling {
 
     private func changeRefCount(by delta: Int) async {
         refCount = max(0, refCount + delta)
+        demandRevision += 1
+        // Interrupt an in-flight display-readiness retry immediately on last disconnect.
+        // The service serializes cancellation/cleanup before any subsequent start.
+        if refCount == 0 { await service.stop() }
         await reconcile()
     }
 
@@ -50,11 +55,14 @@ public actor CaptureCoordinator: CaptureControlling {
             let isRunning = await service.isRunning
             if shouldRun == isRunning { break }
             if shouldRun {
+                let startingRevision = demandRevision
                 do {
                     try await service.start()
                 } catch {
-                    // Permission denied / no display: stop retrying in a tight loop.
-                    // A later acquire() will trigger another attempt.
+                    // A disconnect/reconnect can cancel the awaited start while a new
+                    // viewer's reconcile is coalesced into this one. Honor that newer
+                    // demand, but do not spin on an unchanged permission/display failure.
+                    if demandRevision != startingRevision && refCount > 0 { continue }
                     break
                 }
             } else {

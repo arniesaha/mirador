@@ -26,6 +26,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Mirador
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
@@ -52,6 +54,7 @@ targets:
       - path: Tests
       - path: Sources/HostProfiles.swift
       - path: Sources/ConnectionEpoch.swift
+      - path: Sources/StreamLiveness.swift
       - path: Sources/SessionSwitchCoordinator.swift
       # Exercise the UIKit input view without opening a real remote-desktop connection.
       - path: Sources/InputCaptureView.swift

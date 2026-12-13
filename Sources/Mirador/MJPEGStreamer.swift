@@ -95,6 +95,15 @@ public final class MJPEGFrameQueue: @unchecked Sendable {
         return frames.removeFirst()
     }
 
+    /// Discards the retired capture session without resetting sequence numbers.
+    public func discardBufferedFrames() {
+        lock.lock()
+        defer { lock.unlock() }
+        latest = nil
+        frames.removeAll()
+        recent.removeAll()
+    }
+
     public func latestFrame(after lastSequence: UInt64?) -> MJPEGFrame? {
         lock.lock()
         defer { lock.unlock() }

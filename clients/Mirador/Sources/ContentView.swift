@@ -19,7 +19,16 @@ struct ContentView: View {
         } else {
             store = EphemeralProfileCredentials()
         }
-        _profiles = StateObject(wrappedValue: ProfileStore(credentials: store))
+        let environment = ProcessInfo.processInfo.environment
+        let defaults: UserDefaults
+        if environment["MIRADOR_UI_TESTING"] != nil,
+           let suite = environment["MIRADOR_UI_TEST_DEFAULTS_SUITE"],
+           let isolatedDefaults = UserDefaults(suiteName: suite) {
+            defaults = isolatedDefaults
+        } else {
+            defaults = .standard
+        }
+        _profiles = StateObject(wrappedValue: ProfileStore(defaults: defaults, credentials: store))
     }
 
     var body: some View {
