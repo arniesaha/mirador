@@ -76,6 +76,8 @@ jobs:
       - name: Generate project
         working-directory: clients/Mirador
         run: xcodegen generate
+      - name: Verify local public-export guard
+        run: python3 clients/Mirador/scripts/test-release-preparation.py
       - name: Initialize selected Xcode and verify a host-compatible iOS 26.2 runtime
         shell: bash
         run: |
