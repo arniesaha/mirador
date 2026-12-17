@@ -1,29 +1,28 @@
 # Mirador App Store preparation packet
 
-Prepared 2026-12-08 (Pacific) from commit `8e4c8810d1ea7490a7138cba21c4ad19e7efeebc`.
-This is a review packet, not an App Store Connect edit, upload, submission, release,
-or approval claim. It records the supplied readback and source review so the owner can
-make the remaining decisions after the Dec 9 physical test.
+Refreshed 2026-12-16 (Pacific) from the current source and owner-supplied Apple
+inventory. It is local preparation, not an App Store Connect edit, upload,
+submission, release, or approval claim.
 
 ## Index
 
-- [Disclosure and provenance preparation](DISCLOSURES.md): source facts, privacy,
-  export, age-rating/category preparation, URL and asset provenance.
-- [Review access, build, assets, and Dec 9 checklist](REVIEW-AND-RELEASE.md): the
-  reviewer-access blocker, version/build disposition, screenshot plan, and acceptance run.
+- [Disclosures and form decisions](DISCLOSURES.md)
+- [Review access and companion setup](REVIEW-AND-RELEASE.md)
+- [Exact companion setup](COMPANION-SETUP.md)
+- [Public static product, support, and privacy pages](site/index.html) (source only;
+  publication remains an owner action)
+- [Delivery evidence](DELIVERY-EVIDENCE.md)
 
 ## Scope and current status
 
-| Item | State | Evidence / next owner action |
+| Item | Current supplied/source-grounded state | Owner action |
 | --- | --- | --- |
-| iOS app record | **Observed** | `com.mirador.client`, Apple ID `6844787313`; public iOS version `1.0` is **Prepare for Submission**. Readback supplied 2026-12-08 about 20:06 Pacific. |
-| Localization coverage | **Partially observed** | Only primary visible `English (Canada)` was inspected. Do not infer other locales. |
-| Version listing text | **Absent in observed en-CA form** | Promotional text, description, keywords, support URL, marketing URL, and copyright were empty. The draft below is not saved. |
-| Build | **Absent** | No build selected for version 1.0. Fresh all-status App Store Connect build inventory is required before any public path. |
-| Review information | **Incomplete** | “Demo account required” checkbox observed true; username, password, contact, and notes empty. Do not invent personal contact data. |
-| Release setting | **Observed** | “After approval” is checked; manual is false. This is an observation, not a recommendation or an edit. |
-| Privacy / age rating / category / agreements / pricing / territories | **Not queried** | No claim is made about their current values or saved state. |
-| Public readiness | **Blocked** | Review access, public-build inventory/selection, required metadata and assets, and owner decisions remain open. See linked documents. |
+| App record | `6844787313`, `com.mirador.client`, team `DK2PC4RH5G`; public version `1.0` is a draft. | Do not represent it as submitted, approved, or released. |
+| Existing beta | TestFlight `0.1.0 (2)` is VERIFIED for Internal Testing on Dec 16 (one invite, one install, seven sessions). | Preserve; do not duplicate-upload. |
+| Public build | The existing internal-only export is ineligible for public submission. | Owner reconciles Apple build inventory, chooses any new build number, signs, archives, and selects the eligible build. |
+| en-CA listing | The copy below is proposed, not saved. | Owner verifies final binary and saves it in App Store Connect. |
+| Pages | Tracked static source exists under `site/`; it is not hosted by this change. | Configure/approve Pages publishing and verify public HTTPS URLs. |
+| Review access | No fake demo and no owner desktop are supplied. | Resolve the self-hosted reviewer setup gap in Review Notes. |
 
 No Apple field was saved or changed while preparing this packet. “Draft” below always
 means proposed text held in this repository, not content present in App Store Connect.
@@ -40,8 +39,8 @@ public-relay claims, and an absolute privacy/security guarantee.
 | Promotional text | Exact copy below. | 140 characters / 170 max |
 | Description | Exact copy below. | 924 characters / 4,000 max |
 | Keywords | Exact copy below. | 74 UTF-8 bytes / 100 max; no competitor names or repeated “Mirador”. |
-| Support URL | **Do not enter a repository/issues URL as final support.** Create a public support page with real contact information, then test it and enter its HTTPS URL. | Required; current candidate is missing. |
-| Marketing URL | Possible interim candidate: `https://github.com/arniesaha/mirador` after owner confirms it is intended as public product information. | Optional; read-only check returned HTTP 200 on 2026-12-08. A repository is not a substitute for support or privacy pages. |
+| Support URL | Proposed Pages `support.html`; it links to the public issue tracker and asks users not to post tokens/private hosts. | Required; owner publishes and verifies HTTPS first. |
+| Marketing URL | Proposed Pages `index.html`. | Optional; owner publishes and verifies HTTPS first. |
 | Copyright | `2026 Arnab Saha` **pending owner confirmation**. | Required; matches the repository MIT copyright notice, but is not an Apple save. |
 
 ### Exact draft copy
@@ -84,12 +83,12 @@ actual contact information. See [Apple platform-version information](https://dev
 ### Draft-to-saved checklist
 
 - [ ] Owner confirms every claim against the chosen public build and physical-device results.
-- [ ] Owner chooses and publishes a real support/contact page; then re-checks its public HTTPS response.
+- [ ] Owner publishes and verifies the static support and privacy URLs; chooses a private support contact only if one is required by their operating practice.
 - [ ] Owner publishes a public privacy-policy URL and completes the privacy questionnaire from the final app/data flow.
 - [ ] Owner confirms copyright owner, category, age-rating answers, pricing/territories and any trader/legal requirements that apply.
 - [ ] Owner selects only a verified public-eligible build for 1.0 and supplies complete Review Information.
 - [ ] Owner uploads accurate iPhone and iPad screenshots; generated banner concepts remain separate creative input, never evidence of in-app behavior.
-- [ ] Owner makes a release-setting decision deliberately. The observed “After approval” value is preserved here as readback only.
+- [ ] Owner makes a release-setting decision deliberately; no release-setting value is asserted or changed here.
 
 ## Source facts used by this packet
 

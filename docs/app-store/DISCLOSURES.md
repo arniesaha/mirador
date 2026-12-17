@@ -1,20 +1,18 @@
 # Disclosure, provenance, and Apple-form preparation
 
-Prepared 2026-12-08. This document is source-grounded preparation, not legal advice,
+Refreshed 2026-12-16. This document is source-grounded preparation, not legal advice,
 an export classification, a rights clearance, or a saved App Store Connect response.
 
 ## Apple readback coverage
 
 | Area | Present / absent / denied / not queried | What is actually known |
 | --- | --- | --- |
-| iOS app/version | Present (observed) | App `6844787313`, bundle ID `com.mirador.client`, version 1.0, **Prepare for Submission**. |
-| Visible localization | Present (observed) | English (Canada) only. Other locales: **not queried**. |
-| Promo, description, keywords, support URL, marketing URL, copyright | Absent (observed) | Empty in the visible en-CA version form. |
-| Selected build | Absent (observed) | None selected for 1.0. |
-| Review login switch | Present (observed) | “Demo account required” checked. Username/password/contact/notes: absent (observed). |
-| Release option | Present (observed) | After approval checked; manual false. |
-| Screenshots, previews, category, age rating, privacy answers/policy, export answers, price, territories, agreements, trader/legal attributes | Not queried | No “present”, “absent”, “denied”, or “saved” assertion is justified. |
-| Any denied Apple setting | None observed | The supplied readback reported no denied item; it was not a complete account audit. |
+| iOS app/version | Owner-supplied current inventory | App `6844787313`, bundle ID `com.mirador.client`; public `1.0` is a draft. |
+| Existing build | Owner-supplied current inventory | `0.1.0 (2)` is verified Internal TestFlight only; do not re-upload it. |
+| Selected public build | Not supplied | No candidate is selected for version 1.0. |
+| en-CA listing, screenshots, review notes | Proposed in repository | Not saved in App Store Connect by this work. |
+| Privacy, export, age rating, category | Not queried/saved here | Owner completes Apple's current forms for the exact signed public binary. |
+| Price, territories, trader/legal, agreements | Unknown | Explicit owner decisions; do not infer them. |
 
 ## Source-to-form map
 
@@ -49,9 +47,8 @@ operations:
 
 Concrete privacy gaps:
 
-1. No tracked `PRIVACY.md` or public privacy-policy website exists. A candidate
-   repository path returned HTTP 404 on 2026-12-08; `https://arniesaha.github.io/mirador/`
-   also returned HTTP 404. Publish and verify a real policy before submission.
+1. `site/privacy.html` is a tracked policy source, but this commit does not host it.
+   Owner must publish and verify its public HTTPS URL before submission.
 2. No source review can establish how a future signed release, linked services, support
    process, crash reporting, or web pages handle data. Re-audit those exact components.
 3. It is unknown whether the owner will collect support requests, IP logs, or any
@@ -85,16 +82,10 @@ that were not queried in the supplied readback.
 
 ## URLs and rights/provenance
 
-Read-only link checks on 2026-12-08:
-
-| URL | Result | Use decision |
-| --- | --- | --- |
-| `https://github.com/arniesaha/mirador` | HTTP 200 | Possible marketing/repository reference only after owner approval. |
-| `https://github.com/arniesaha/mirador/issues` | HTTP 200 | Useful project issue tracker, but not verified as a support page with required contact information. |
-| `https://github.com/arniesaha/mirador/blob/main/README.md` | HTTP 200 | Source/setup reference, not a privacy or support policy. |
-| `https://github.com/arniesaha/mirador/blob/main/LICENSE` | HTTP 200 | MIT project license reference. |
-| `https://github.com/arniesaha/mirador/blob/main/PRIVACY.md` | HTTP 404 | Not usable. |
-| `https://arniesaha.github.io/mirador/` | HTTP 404 | Not usable. |
+The support page links to `https://github.com/arniesaha/mirador/issues`, a public
+project tracker. It is not a promise of private support. The owner must choose and
+publish a private support contact only if their real support practice needs one; this
+work does not copy personal contact details from unrelated sources.
 
 Asset and dependency reconciliation:
 
