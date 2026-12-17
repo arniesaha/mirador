@@ -32,6 +32,15 @@ def signed_archive(root: Path) -> None:
         plistlib.dump({"ApplicationProperties": {"SigningIdentity": "-"}}, stream)
 
 
+def unsigned_archive(root: Path) -> None:
+    app = root / "Mirador.xcarchive" / "Products" / "Applications" / "Mirador.app"
+    app.parent.mkdir(parents=True)
+    app.write_bytes(b"deliberately unsigned test app")
+    app.chmod(0o755)
+    with (root / "Mirador.xcarchive" / "Info.plist").open("wb") as stream:
+        plistlib.dump({"ApplicationProperties": {"SigningIdentity": "-"}}, stream)
+
+
 def export_options(mode: str, root: Path, fake_bin: Path) -> dict[str, object]:
     env = os.environ | {
         "BUILD_ROOT": str(root),
@@ -63,6 +72,16 @@ def main() -> None:
             env=os.environ | {"BUILD_ROOT": str(empty), "DEVELOPMENT_TEAM": "DK2PC4RH5G"},
         )
         assert refused.returncode != 0 and "Signed archive missing" in refused.stderr
+
+        unsigned_root = work / "unsigned"
+        unsigned_archive(unsigned_root)
+        unsigned = subprocess.run(
+            [str(SCRIPT), "public-export"],
+            text=True,
+            capture_output=True,
+            env=os.environ | {"BUILD_ROOT": str(unsigned_root), "DEVELOPMENT_TEAM": "DK2PC4RH5G"},
+        )
+        assert unsigned.returncode != 0, "public-export accepted an unsigned app"
 
         internal_root = work / "internal"
         signed_archive(internal_root)
