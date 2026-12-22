@@ -52,16 +52,19 @@ iPhone / iPad ─▶  /ws/input  (keyboard · trackpad · touch, JSON)  ─▶  
 
 ### 1. Run the host (macOS 15+)
 
+Follow [Set up your Mac](https://arniesaha.github.io/mirador/setup.html) for prerequisites,
+script inspection, local signing, permissions and connection steps. From a stable checkout
+in your logged-in desktop session, run these commands after reviewing the scripts.
+
 ```sh
 # stable code-signing identity so Screen Recording / Accessibility grants persist across rebuilds
 ./scripts/setup-signing-identity.sh
-./scripts/install-launchagent.sh build
 ./scripts/install-launchagent.sh install
 ```
 
-Grant **Screen Recording** and **Accessibility** to the built binary when macOS prompts
-(System Settings → Privacy &amp; Security). The service listens on `:8787` and prints a URL with a
-capability token; the token is also written to `~/.mirador-token`.
+Grant **Screen Recording** and **Accessibility** to `bin/mirador` in System Settings →
+Privacy &amp; Security. The per-user service listens on port `8787`. Keep `~/.mirador-token`,
+the installed LaunchAgent plist and installation output private.
 
 ### 2. Browser viewer
 
@@ -86,9 +89,8 @@ hardware H.264 directly over `ws://` — no HTTPS needed.
 
 - Capability **token** required on every endpoint (`?token=` or `X-Mirador-Token`).
 - Designed for **LAN and Tailscale/VPN**; there is **no public relay**.
-- Input injection is real keyboard/mouse control of your Mac — only run this on networks you trust,
-  and prefer Tailscale over exposing the port. If you must reach it over the internet, put it behind
-  an authenticated tunnel (e.g. Cloudflare Access).
+- Input injection gives real keyboard and mouse control of your Mac. Use only trusted networks
+  or a private VPN. Never forward the service port to the public internet.
 
 ## Development
 

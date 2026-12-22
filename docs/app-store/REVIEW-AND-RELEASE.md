@@ -21,7 +21,7 @@ different access, that requires an owner decision; do not add a fake session/dem
 | --- | --- |
 | `0.1.0 (2)` is verified Internal TestFlight. | Preserve it; it is not a public-submission candidate. |
 | Public version `1.0` exists as a draft. | The version can be supplied as `MARKETING_VERSION=1.0` for a local archive. |
-| Build inventory for public eligibility is not supplied. | Do not choose a build number. Owner selects an unused public candidate after inventory review. |
+| Existing `1.0 (3)` predates the setup link. | Do not reuse or re-upload build 3. After reviewed merge and CI, refresh Apple build inventory and prepare a new public/TestFlight candidate with an unused number. |
 | Existing `export` is internal-only. | Keep it unchanged; use explicit `public-export` only for a signed, owner-authorized public candidate. |
 | A generic-device Release archive can be unsigned. | It proves compilation only. The export guard refuses it. |
 
@@ -48,8 +48,8 @@ chrome. Never change owner-host settings or TCC merely to make a screenshot.
 
 1. Confirm the signed 1.0 archive, its build number, privacy manifest, and export
    answers against the actual binary.
-2. Publish and verify product, support, and privacy HTTPS URLs; the Pages workflow is
-   manual so this commit does not expose anything remotely.
+2. Publish and verify the product, [setup](https://arniesaha.github.io/mirador/setup.html),
+   support and privacy HTTPS URLs. The Pages workflow is manual.
 3. Save truthful en-CA metadata, category (Utilities is only a candidate), age-rating
    answers, copyright, review contact/notes, price, territories, agreements, and any
    trader/legal attributes.
