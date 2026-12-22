@@ -87,7 +87,7 @@ struct ContentView: View {
                     ContentUnavailableView(
                         "No saved Macs",
                         systemImage: "desktopcomputer",
-                        description: Text("Add a Mac to connect. Its token stays in Keychain on this device.")
+                        description: Text("Install the Mirador companion on your Mac, then tap + to add it here.")
                     )
                     .listRowBackground(Color.clear)
                 } else {
@@ -138,6 +138,7 @@ struct ContentView: View {
                         }
                     }
                 }
+                MacSetupGuide(identifier: "host-setup")
             }
             .navigationTitle("Mirador")
             .toolbar {
@@ -217,6 +218,41 @@ struct ContentView: View {
     }
 }
 
+private struct MacSetupGuide: View {
+    let identifier: String
+    #if DEBUG
+    @State private var capturedURL: URL?
+    #endif
+
+    var body: some View {
+        Section {
+            Link("Set up your Mac", destination: URL(string: "https://arniesaha.github.io/mirador/setup.html")!)
+                .accessibilityIdentifier(identifier)
+                .accessibilityHint("Opens the setup guide in your browser.")
+                #if DEBUG
+                // Exercise the real link in UI tests without leaving the app or fetching the page.
+                .transformEnvironment(\.openURL) { openURL in
+                    if ProcessInfo.processInfo.environment["MIRADOR_UI_TESTING"] != nil {
+                        openURL = OpenURLAction { url in
+                            capturedURL = url
+                            return .handled
+                        }
+                    }
+                }
+                .alert("External URL", isPresented: Binding(
+                    get: { capturedURL != nil }, set: { if !$0 { capturedURL = nil } }
+                )) {
+                    Button("OK") { capturedURL = nil }
+                } message: {
+                    Text(verbatim: capturedURL?.absoluteString ?? "")
+                }
+                #endif
+        } footer: {
+            Text("Find your Mac’s address and token. Connect over a trusted local network or private VPN.")
+        }
+    }
+}
+
 private final class EphemeralProfileCredentials: ProfileCredentialStoring {
     private var tokens: [UUID: String] = [:]
 
@@ -258,7 +294,7 @@ private struct ProfileEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Mac") {
+                Section {
                     TextField("Name", text: $name)
                     TextField("Host or IP", text: $host)
                         .textInputAutocapitalization(.never)
@@ -267,11 +303,13 @@ private struct ProfileEditor: View {
                     TextField("Port", text: $port)
                         .keyboardType(.numberPad)
                     SecureField("Token", text: $token)
+                } header: {
+                    Text("Mac")
+                } footer: {
+                    Text("Mirador stores the token in Keychain on this device.")
                 }
-                Section {
-                    Text("The token is stored in Keychain, not in Mirador’s saved profile metadata.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                if existingProfile == nil {
+                    MacSetupGuide(identifier: "add-mac-setup")
                 }
             }
             .navigationTitle(existingProfile == nil ? "Add Mac" : "Edit Mac")

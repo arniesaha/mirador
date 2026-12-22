@@ -23,7 +23,7 @@ an export classification, a rights clearance, or a saved App Store Connect respo
 | Credentials | `HostProfiles.swift` stores non-secret profile metadata in UserDefaults; `KeychainProfileCredentials.swift` stores tokens per profile in Keychain. Profile tests cover isolation/migration. | Privacy review must cover the final app and any integrated code, not only this source audit. The token is sensitive; do not put one in screenshots, notes, or the repository. |
 | Privacy manifest | `Sources/PrivacyInfo.xcprivacy` says no tracking, no collected data types, and UserDefaults reason `CA92.1`. `Package.swift` has no package dependencies. | Candidate starting point: review whether “No, we do not collect data from this app” truthfully covers the shipped app and all partners. The developer must validate the full binary and operating practice; do not save this as an answer from source alone. |
 | Host behavior | `HTTPServer.swift` authorizes requests before `/ws/video`, `/ws/input`, `/metrics`, and MJPEG routes. `CaptureCoordinator.swift` and `MiradorMain.swift` make capture demand-driven; the host dispatches real input. | This supports a sensitive-control warning, not a claim of absolute protection, zero cost, universal availability, or measured latency. |
-| Host requirements | `Package.swift` declares macOS 15; `docs/mac-host-setup.md` requires a graphical/awake Mac, host install, and Screen Recording plus Accessibility grants. | Product copy and Review Notes must say that a separately configured Mac companion is required. |
+| Host requirements | `Package.swift` declares macOS 15. [Set up your Mac](site/setup.html) covers the logged-in desktop session, companion install, Screen Recording and Accessibility. | Product copy and Review Notes must say that a separately configured Mac companion is required. |
 
 ## Privacy preparation
 
@@ -81,6 +81,10 @@ pricing, territories, agreements, trader/legal, or regional availability attribu
 that were not queried in the supplied readback.
 
 ## URLs and rights/provenance
+
+Mirador is a general-purpose viewer for a desktop the user authorizes. The developer
+provides no content catalog. This distinction does not establish rights to material
+on a mirrored desktop or clear any screenshot for publication.
 
 The support page links to `https://github.com/arniesaha/mirador/issues`, a public
 project tracker. It is not a promise of private support. The owner must choose and

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en-CA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Set up your Mac · Mirador</title>
+  <style>
+    body { font: 17px/1.55 -apple-system, BlinkMacSystemFont, sans-serif; max-width: 46rem;
+           margin: 3rem auto; padding: 0 1rem; color: #18222d; overflow-wrap: anywhere }
+    a { color: #0866b8 }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1rem }
+    nav [aria-current] { color: inherit; font-weight: 600 }
+    h1, h2 { line-height: 1.2; margin: 1.4em 0 .5em }
+    h1 { margin-top: 1em }
+    pre { padding: .75rem; background: #eef4f9; border-radius: .5rem; white-space: pre-wrap;
+          display: grid; gap: .65rem }
+    pre code { font-size: .82rem; padding-left: 1rem; text-indent: -1rem }
+    code { font-size: .9em }
+    ul { padding-left: 1.4rem }
+    li { margin: .5rem 0 }
+    footer { border-top: 1px solid #ced9e3; margin-top: 2rem; padding-top: 1rem }
+  </style>
+</head>
+<body>
+<nav><a href="index.html">Product</a><a href="setup.html" aria-current="page">Setup</a><a href="support.html">Support</a><a href="privacy.html">Privacy</a></nav>
+<main>
+  <h1>Set up your Mac</h1>
+  <p>Mirador on iPhone or iPad (iOS or iPadOS 26 or later) connects to a companion running
+  separately on your Mac. Already running the companion? <a href="#connect">Add the Mac in the app</a>.</p>
+  <p><strong>You’ll build the companion from source.</strong> There’s no signed, notarized
+  installer to download. You need macOS 15 or later, Git, Python 3 (<code>python3</code>) and Xcode or a compatible
+  Swift 6.2+ toolchain with the macOS SDK.</p>
+  <p>Use the same trusted local network or a private VPN that lets the devices reach each other.
+  Mirador uses plain WebSockets without transport encryption and has no public relay.
+  Never forward port <code>8787</code> to the internet.</p>
+
+  <h2>1. Get the source</h2>
+  <p>Log in to the Mac’s graphical desktop. In Terminal, clone the
+  <a href="https://github.com/arniesaha/mirador">Mirador repository</a> into a permanent
+  folder. Keep it here because the service runs directly from this checkout. Run one command
+  at a time and stop if any command fails.</p>
+  <pre><code>git clone https://github.com/arniesaha/mirador.git ~/Mirador</code>
+<code>cd ~/Mirador</code></pre>
+  <p>Review each script before running it. Press <kbd>q</kbd> to leave each preview.</p>
+  <pre><code>less scripts/setup-signing-identity.sh</code>
+<code>less scripts/install-launchagent.sh</code></pre>
+
+  <h2>2. Install the companion</h2>
+  <p>The first script creates a self-signed “Mirador Development” identity in a dedicated local
+  signing keychain and adds it to your user keychain search list. It stores the password in
+  <code>~/.mirador-signing-keychain-password</code> for unattended signing. Keep that file private.
+  A stable identity helps macOS recognize the companion after rebuilds.</p>
+  <p>The second script builds and signs <code>~/Mirador/bin/mirador</code>, creates or reuses
+  your connection token and starts a per-user launchd service, <code>com.mirador.host</code>.
+  It loads when you log in. Run both commands as your usual Mac user, one at a time.</p>
+  <pre><code>./scripts/setup-signing-identity.sh</code>
+<code>./scripts/install-launchagent.sh install</code></pre>
+  <p>Keep the installation output and <code>~/Library/LaunchAgents/com.mirador.host.plist</code>
+  private. The file contains your token. If you see an ad-hoc signing warning, check the signing identity before
+  granting permissions. Ad-hoc builds can lose those permissions on rebuild.</p>
+
+  <h2>3. Allow screen viewing and control</h2>
+  <p>In System Settings → Privacy &amp; Security, allow <code>~/Mirador/bin/mirador</code>
+  under <strong>Screen Recording</strong> (Screen &amp; System Audio Recording) for video
+  and <strong>Accessibility</strong> for keyboard and pointer input. Use the add button and
+  press Shift–Command–G in the file picker to enter the path if needed. Restart the service
+  after changing permissions.</p>
+  <pre><code>./scripts/install-launchagent.sh restart</code></pre>
+
+  <h2 id="connect">4. Add the Mac in Mirador</h2>
+  <p>On your iPhone or iPad, tap <strong>+ (Add Mac)</strong> and fill in the four fields.</p>
+  <ul>
+    <li><strong>Name</strong> — choose a label you’ll recognize.</li>
+    <li><strong>Host or IP</strong> — use the Mac’s IP address from System Settings → Network →
+    active connection → Details → TCP/IP, or its reachable private VPN address. Omit the scheme and port.</li>
+    <li><strong>Port</strong> — leave <code>8787</code> in place.</li>
+    <li><strong>Token</strong> — in TextEdit’s Open dialog on the Mac, press Shift–Command–G
+    and enter <code>~/.mirador-token</code>. Open it privately and enter its contents in the app.
+    This token authorizes desktop control. Never share it in issues,
+    screenshots or support messages.</li>
+  </ul>
+  <p>Tap <strong>Save</strong>, select the Mac and tap <strong>Connect</strong>.
+  Allow Local Network access when prompted. The app stores the token in your device’s Keychain.</p>
+
+  <h2 id="help">If you can’t connect</h2>
+  <p>Wake the Mac and keep its desktop session logged in. Check the address, port, token,
+  Local Network access and whether the network or firewall blocks the connection. For missing
+  video or input, recheck the two Mac permissions. See
+  <a href="https://github.com/arniesaha/mirador/blob/main/docs/sleep-wake.md">Sleep and wake</a>
+  for availability limits.</p>
+  <p>From <code>~/Mirador</code>, use <code>./scripts/install-launchagent.sh restart</code>
+  to restart a loaded service without rebuilding. After updating and reviewing the source,
+  or if the service isn’t loaded, use <code>./scripts/install-launchagent.sh install</code>
+  to rebuild, sign and reload it.</p>
+
+  <h2>Remove the service</h2>
+  <p>Run <code>./scripts/uninstall-launchagent.sh</code> from <code>~/Mirador</code> to unload
+  the service and remove its LaunchAgent file. The checkout, token, signing keychain and
+  password file remain on the Mac.</p>
+</main>
+<footer><a href="https://github.com/arniesaha/mirador/blob/main/docs/app-store/COMPANION-SETUP.md">Companion setup and review notes</a>
+ · <a href="support.html">Mirador support</a></footer>
+</body>
+</html>

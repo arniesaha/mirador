@@ -1,13 +1,13 @@
 # Companion setup and App Review notes
 
-This is the shortest source-backed setup path for a reviewer-controlled Mac. It does
-not create a signed/notarized companion download, an in-app demo, a public port, or
-access to an owner machine.
+Follow [Set up your Mac](https://arniesaha.github.io/mirador/setup.html) for the full
+source build, signing, permissions, connection and removal steps. Verify the public
+URL against the [guide source](site/setup.html) before sharing these review notes.
 
 ## Reviewer-controlled Mac
 
-1. Use a Mac running macOS 15 or later in a logged-in graphical session. Clone or
-   download this repository on that Mac.
+1. Use a Mac running macOS 15 or later in a logged-in graphical session. Clone
+   [Mirador](https://github.com/arniesaha/mirador) to a stable path and inspect both scripts.
 2. In the repository root, run `./scripts/setup-signing-identity.sh` once, then
    `./scripts/install-launchagent.sh install`. The installer builds the local host,
    creates a local token at `~/.mirador-token`, and installs the per-user service.
@@ -26,13 +26,16 @@ notarization, provenance, and support plan are actually established.
 ## Proposed App Review note — not saved
 
 ```text
-Mirador is a companion viewer for a Mac the reviewer controls. It has no demo
-account and does not connect to the developer's machines. To test the core session,
-on a macOS 15+ Mac clone/download the companion source, run the documented local
-installer, grant Screen Recording and Accessibility, then enter that Mac's LAN or
-private-VPN address, port 8787, and locally generated token in Mirador. The app
-connects directly to that Mac; it has no public relay. Please do not expose port 8787
-to the public internet or include the token in Review Notes.
+Mirador mirrors and controls a desktop authorized by the user. The developer
+provides no content catalog, demo account or remote Mac. Use a Mac you control.
+Tap “Set up your Mac” on the Macs screen or in Add Mac, or visit
+https://arniesaha.github.io/mirador/setup.html
+
+Build the companion from source on macOS 15+ and grant Screen Recording and
+Accessibility. While logged in, use Add Mac on iPhone or iPad to enter a name,
+the Mac’s LAN or private VPN address, port 8787 and the locally generated token.
+Save and connect. There is no public relay. Keep the token private and never
+expose port 8787 to the public internet.
 ```
 
 The owner must add an actual review contact in App Store Connect. Do not insert a

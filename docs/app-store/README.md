@@ -9,8 +9,8 @@ submission, release, or approval claim.
 - [Disclosures and form decisions](DISCLOSURES.md)
 - [Review access and companion setup](REVIEW-AND-RELEASE.md)
 - [Exact companion setup](COMPANION-SETUP.md)
-- [Public static product, support, and privacy pages](site/index.html) (source only;
-  publication remains an owner action)
+- [Mac setup guide](site/setup.html) and [product, support and privacy pages](site/index.html).
+  The owner handles publication.
 - [Delivery evidence](DELIVERY-EVIDENCE.md)
 
 ## Scope and current status

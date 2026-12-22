@@ -1,6 +1,29 @@
 import XCTest
 
 final class SavedMacsUITests: XCTestCase {
+    func testSetupGuideFromFirstRunAndAddMac() {
+        continueAfterFailure = false
+        let app = launchFixtureApp()
+        XCTAssertTrue(app.staticTexts["No saved Macs"].waitForExistence(timeout: 5))
+        verifySetupLink(app.links["host-setup"], in: app, screenshot: "first-run")
+
+        app.buttons["add-mac"].tap()
+        XCTAssertTrue(app.navigationBars["Add Mac"].waitForExistence(timeout: 5))
+        verifySetupLink(app.links["add-mac-setup"], in: app, screenshot: "add-mac")
+    }
+
+    private func verifySetupLink(_ link: XCUIElement, in app: XCUIApplication, screenshot: String) {
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        XCTAssertEqual(link.label, "Set up your Mac")
+        attachScreenshot(named: screenshot, app: app)
+        XCTAssertTrue(link.isHittable, app.debugDescription)
+        link.tap()
+        let alert = app.alerts["External URL"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        XCTAssertTrue(alert.staticTexts["https://arniesaha.github.io/mirador/setup.html"].exists)
+        alert.buttons["OK"].tap()
+    }
+
     func testFixtureProfileJourneyPersistsMetadataAndKeepsOfflineNavigationLocal() {
         let app = launchFixtureApp()
 
@@ -41,6 +64,7 @@ final class SavedMacsUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.staticTexts["Studio Updated"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.staticTexts["Work Mac"].exists)
+        XCTAssertTrue(app.links["host-setup"].exists)
         attachScreenshot(named: "profile-metadata-after-relaunch", app: app)
     }
 
